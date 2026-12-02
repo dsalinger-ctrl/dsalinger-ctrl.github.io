@@ -40,6 +40,9 @@ window.M = (() => {
     });
     return out;
   }
+  // Pin status colour key for the snapshot map: none | prog | sub | ok | rev | rej
+  const pinStatus = c => (isApproved(c) ? 'ok' : c.status === 'submitted' ? 'sub' : c.status === 'rejected' ? 'rej' : (c.status === 'revise' || c.status === 'reopened') ? 'rev' : ((c.photos || []).length ? 'prog' : 'none'));
+  const sortConns = (a, b) => a.fields.markId.localeCompare(b.fields.markId, undefined, { numeric: true }) || (((a.pin || {}).order || 0) - ((b.pin || {}).order || 0));
   const summary = c => c.fields.markId || '(no mark yet)';
-  return { EDITABLE, APPROVED, REWORK, uid, now, localInput, fmtDT, fmtD, isEditable, isApproved, reviewRev, stats, latestRevision, decisionOf, photosOfRev, slotLabel, missing, summary };
+  return { EDITABLE, APPROVED, REWORK, uid, now, localInput, fmtDT, fmtD, isEditable, isApproved, reviewRev, stats, latestRevision, decisionOf, photosOfRev, slotLabel, missing, summary, pinStatus, sortConns };
 })();

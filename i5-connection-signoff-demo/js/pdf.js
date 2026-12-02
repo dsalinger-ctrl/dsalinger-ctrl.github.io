@@ -6,6 +6,18 @@ window.PDF = (() => {
     ok: [46, 110, 60], rev: [160, 100, 0], rej: [160, 40, 40], sub: [40, 80, 130], draft: [100, 100, 100] };
   const stCol = k => ({ approved: COL.ok, approved_noted: COL.ok, submitted: COL.sub, revise: COL.rev, reopened: COL.rev, rejected: COL.rej }[k] || COL.draft);
 
+  const PINCOL = { none: [123, 129, 134], prog: [255, 255, 255], sub: [42, 111, 214], ok: [46, 139, 62], rev: [224, 123, 0], rej: [198, 40, 40] };
+  const PINLBL = { none: 'Not started', prog: 'Photos in progress', sub: 'Submitted', ok: 'Approved', rev: 'Revise', rej: 'Rejected' };
+  // one numbered pin on the snapshot. Hang = circle, seam = square, loc = dashed purple ring (location to confirm)
+  function drawPin(doc, c, px, py, o = {}) {
+    const st = M.pinStatus(c), col = PINCOL[st], sq = c.pin.kind === 'seam', r = o.r || (sq ? 2.1 : 3);
+    if (c.pin.locConfirm) { doc.setDrawColor(122, 31, 162); doc.setLineWidth(0.45); doc.setLineDashPattern([0.9, 0.7], 0); doc.circle(px, py, r + 1.5, 'S'); doc.setLineDashPattern([], 0); }
+    doc.setFillColor(...col); doc.setDrawColor(...(st === 'prog' ? [29, 79, 145] : [255, 255, 255])); doc.setLineWidth(st === 'prog' ? 0.5 : 0.35);
+    if (sq) doc.roundedRect(px - r, py - r, 2 * r, 2 * r, 0.6, 0.6, 'FD'); else doc.circle(px, py, r, 'FD');
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(o.fs || (sq ? 4.4 : 6.2)); doc.setTextColor(...(st === 'prog' ? [29, 79, 145] : [255, 255, 255]));
+    doc.text(S(c.pin.label), px, py + (o.fs || (sq ? 4.4 : 6.2)) * 0.125 + 0.05, { align: 'center' });
+  }
+
   async function build(project, conns, blobs) {
     // blobs: id -> Blob
     const { jsPDF } = window.jspdf;
@@ -83,7 +95,7 @@ window.PDF = (() => {
     // ================= INDEX =================
     page(); h2('Index of connections');
     table([{ h: 'Mark', w: 24 }, { h: 'Location', w: 34 }, { h: 'Type', w: 32 }, { h: 'Design reference', w: 36 }, { h: 'Status', w: 24 }, { h: 'Reviewer', w: 22 }, { h: 'Date', w: 15.9 }],
-      conns.map(c => [{ t: c.fields.markId, b: 1 }, [c.fields.area, c.fields.gridline && 'Grid ' + c.fields.gridline].filter(Boolean).join(', '), c.fields.type,
+      conns.map(c => [{ t: (c.pin ? c.fields.connId : c.fields.markId) || c.fields.connId, b: 1 }, [c.fields.area, c.fields.gridline && 'Grid ' + c.fields.gridline].filter(Boolean).join(', '), c.fields.type,
         [c.fields.designer, c.fields.calcNo && '#' + c.fields.calcNo + (c.fields.calcRev ? ' r' + c.fields.calcRev : ''), c.fields.sheetDetail].filter(Boolean).join(' '),
         { t: stLabel(c), c: stCol(c.status), b: 1 }, reviewerOf(c), dateOf(c)]), { fs: 7.5 });
 
@@ -94,18 +106,58 @@ window.PDF = (() => {
     else table([{ h: 'Mark', w: 26 }, { h: 'Status', w: 34 }, { h: 'What is needed', w: CW - 60 }], open.map(c => {
       const d = dec(c);
       const why = c.status === 'draft' ? 'Not yet submitted by the crew.' : c.status === 'submitted' ? 'Awaiting engineer review.' : (d && d.comment ? d.comment : 'Crew to correct and resubmit.');
-      return [{ t: c.fields.markId, b: 1 }, { t: stLabel(c), c: stCol(c.status), b: 1 }, why];
+      return [{ t: (c.pin ? c.fields.connId : c.fields.markId) || c.fields.connId, b: 1 }, { t: stLabel(c), c: stCol(c.status), b: 1 }, why];
     }), { fs: 8.5 });
     const flagged = conns.filter(c => (c.comments || []).some(k => k.kind === 'flag'));
-    if (flagged.length) { para('Advisory flags from I-5 staff (not approvals): ' + flagged.map(c => c.fields.markId).join(', '), 8.5, { color: COL.mute }); }
+    if (flagged.length) { para('Advisory flags from I-5 staff (not approvals): ' + flagged.map(c => (c.pin ? c.fields.connId : c.fields.markId) || c.fields.connId).join(', '), 8.5, { color: COL.mute }); }
+
+    // ================= MARK SNAPSHOTS =================
+    for (const m of (project.marks || [])) {
+      const mc = conns.filter(c => c.pin && c.pin.mark === m.id).sort((a, b) => a.pin.order - b.pin.order); if (!mc.length) continue;
+      page(); h2(`Mark ${m.id} - ${m.name}: snapshot with inspection pins`);
+      para(m.source, 7.5, { color: COL.mute }); para(m.banner, 8, { color: COL.rev, gap: 2 });
+      const ih = CW * m.h / m.w; need(ih + 8);
+      const r = imgFit(await dataUrl(m.snapId), 'PNG', MX, y, CW, ih, m.w, m.h);
+      doc.setDrawColor(...COL.line); doc.setLineWidth(0.2); doc.rect(MX, y, CW, ih);
+      mc.filter(c => c.pin.kind !== 'seam').concat(mc.filter(c => c.pin.kind === 'seam')).forEach(c => drawPin(doc, c, r.x + c.pin.x * r.w, r.y + c.pin.y * r.h));
+      y += ih + 3;
+      // legend
+      let lx = MX; ['none', 'prog', 'sub', 'ok', 'rev', 'rej'].forEach(k => { doc.setFillColor(...PINCOL[k]); doc.setDrawColor(...(k === 'prog' ? [29, 79, 145] : [255, 255, 255])); doc.circle(lx + 1.6, y + 1.4, 1.6, 'FD'); fs(7, false, COL.mute); doc.text(PINLBL[k], lx + 4, y + 2.1); lx += 6 + doc.getTextWidth(PINLBL[k]) + 3; });
+      doc.setDrawColor(122, 31, 162); doc.setLineWidth(0.4); doc.setLineDashPattern([0.9, 0.7], 0); doc.circle(lx + 1.8, y + 1.4, 2.2, 'S'); doc.setLineDashPattern([], 0); fs(7, false, COL.mute); doc.text('Location to confirm', lx + 5.5, y + 2.1);
+      y += 7;
+      fs(7.5, false, COL.mute); doc.text('Circle = hang point, square = seam. Pin colors show the status at the time of this report.', MX, y); y += 5;
+      h2(`Pin list - ${m.id}`);
+      table([{ h: 'Pin', w: 11 }, { h: 'Connection ID', w: 25 }, { h: 'Type / detail reference', w: 76 }, { h: 'Status', w: 28 }, { h: 'Flags', w: CW - 140 }],
+        mc.map(c => [{ t: c.pin.label, b: 1 }, c.fields.connId, [(c.spec || {}).type, (c.spec || {}).detail].filter(Boolean).join(' - '), { t: PINLBL[M.pinStatus(c)], c: stCol(c.status), b: 1 },
+          [c.pin.locConfirm ? 'Location to confirm' : '', ((c.spec || {}).confirm || []).length ? ((c.spec || {}).confirm || []).length + ' [confirm]' : ''].filter(Boolean).join('; ') || '-']), { fs: 7 });
+      if ((m.confirm || []).length) { fs(8, true); need(10); doc.text(`Open items for ${m.id} [confirm]`, MX, y + 2); y += 4; m.confirm.forEach(t => para('- ' + t, 8, { gap: 0.6 })); }
+    }
 
     // ================= CONNECTION PAGES =================
     for (const c of conns) {
       page();
       const f = c.fields, rr = M.reviewRev(c);
       doc.setFillColor(...COL.head); doc.rect(MX, y, CW, 11, 'F');
-      fs(13, true, [255, 255, 255]); doc.text(S(f.markId || '(no mark)') + (f.connId ? '   |   ' + f.connId : ''), MX + 3, y + 7.4);
+      fs(13, true, [255, 255, 255]); doc.text(c.pin ? S(f.connId) + '   |   Pin ' + S(c.pin.label) + ' on ' + S(c.pin.mark) : S(f.markId || '(no mark)') + (f.connId ? '   |   ' + f.connId : ''), MX + 3, y + 7.4);
       fs(9, true, [255, 255, 255]); doc.text(S(stLabel(c)) + '  |  Rev ' + rr, W - MX - 3, y + 7, { align: 'right' }); y += 14;
+      if (c.pin) {
+        const m = (project.marks || []).find(x => x.id === c.pin.mark), sp = c.spec || {};
+        if (m && blobs[m.snapId]) {
+          const bw2 = 88, bh2 = bw2 * m.h / m.w; need(bh2 + 4);
+          const r = imgFit(await dataUrl(m.snapId), 'PNG', MX, y, bw2, bh2, m.w, m.h); doc.setDrawColor(...COL.line); doc.setLineWidth(0.2); doc.rect(MX, y, bw2, bh2);
+          drawPin(doc, c, r.x + c.pin.x * r.w, r.y + c.pin.y * r.h, { r: 3.6, fs: 7 });
+          let ty = y + 1; const tx = MX + bw2 + 4, tw = CW - bw2 - 4;
+          fs(6.5, true, COL.mute); doc.text('PIN ON ' + S(c.pin.mark), tx, ty + 2); fs(11, true); doc.text('Pin ' + S(c.pin.label) + '  /  ' + S(f.connId), tx, ty + 7); ty += 10;
+          if (c.pin.locConfirm) { fs(8, true, [122, 31, 162]); doc.text('LOCATION TO CONFIRM', tx, ty + 1); ty += 4; fs(7, false, COL.mute); const nl = lines(c.pin.locNote || '', tw, 7); doc.text(nl, tx, ty + 1); ty += nl.length * 3 + 1; }
+          fs(6.5, true, COL.mute); doc.text('TYPE', tx, ty + 2); fs(8.5); const tl = lines(sp.type || '-', tw, 8.5); doc.text(tl, tx, ty + 5.5); ty += tl.length * 3.6 + 5;
+          fs(6.5, true, COL.mute); doc.text('DETAIL REFERENCE', tx, ty + 2); fs(8); const dl = lines(sp.detail || '-', tw, 8); doc.text(dl, tx, ty + 5.5);
+          y += Math.max(bh2, 0) + 3;
+        }
+        const blk = [["ENGINEER'S CALLOUT", sp.callout], ['HARDWARE PER DETAIL', sp.hardware], ['DESIGN LOAD PER POINT (ENGINEER\'S DRAWING)', sp.load]];
+        blk.forEach(([k, v]) => { if (!v) return; fs(6.5, true, COL.mute); need(10); doc.text(k, MX, y + 2); y += 3; para(v, 8.5, { gap: 1.5 }); });
+        if ((sp.confirm || []).length) { fs(6.5, true, COL.rev); need(10); doc.text('TO CONFIRM', MX, y + 2); y += 3; sp.confirm.forEach(t => para('- ' + t, 8, { gap: 0.5, color: COL.rev })); y += 1; }
+        rule(y); y += 3;
+      }
       const fastener = [[f.fastenerMake, f.fastenerModel].filter(Boolean).join(' '), f.fastenerDia && 'dia ' + f.fastenerDia, f.embedDepth && 'embed ' + f.embedDepth].filter(Boolean).join(', ');
       const pairs = [
         ['Project', project.name], ['Area / room / gridline', [f.area, f.gridline && 'grid ' + f.gridline].filter(Boolean).join(', ')],
@@ -237,5 +289,5 @@ window.PDF = (() => {
     }
     return { doc, final, pages: n };
   }
-  return { build };
+  return { build, drawPin };
 })();
