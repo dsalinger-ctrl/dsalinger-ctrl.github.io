@@ -22,7 +22,7 @@ window.MK = (() => {
     const c = { id: 'cn-' + project.id + '-' + pin.id, projectId: project.id, status: 'draft', rev: 0, fields: f, photos: [], revisions: [], comments: [], history: [], designLoad: '', createdAt: M.now(),
       pin: { mark: mark.id, label: pin.label, kind: pin.kind, x: pin.x, y: pin.y, order, locConfirm: !!pin.locConfirm, locNote: pin.locNote || '', added: !!pin.added },
       spec: { type: sp.type || '', callout: sp.callout || '', hardware: sp.hardware || '', detail: sp.detail || '', load: sp.load || '[confirm]', confirm: sp.confirm || [] } };
-    c.history.push({ ts: M.now(), who: who || 'System', role: 'staff', action: pin.added ? 'Pin added on the snapshot' : 'Record created from the engineer\'s drawing' });
+    c.history.push({ ts: M.now(), who: who || 'System', role: 'admin', action: pin.added ? 'Pin added on the snapshot' : 'Record created from the engineer\'s drawing' });
     return c;
   }
   async function loadLocal(data) {

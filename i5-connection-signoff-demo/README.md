@@ -1,10 +1,8 @@
-# I-5 Connection Sign-off (clickable demo)
+# I-5 Connection Sign-off
 
-Mobile-first static prototype: crew photograph structural and decor connections, the engineer approves them, and the app builds a PDF report (DRAFT until every connection is approved, then FINAL).
+Mobile-first static web app (GitHub Pages) with a Supabase back end.
 
-- Demo only. Data stays in your browser (IndexedDB). Roles are a toggle, not real login.
-- Open the page, tap **Load demo data** for sample records, then switch between Crew / Engineer / I-5 staff.
-- When the optional D19 / D20 data is present, **Load Desert Diamond D19 / D20** shows a snapshot of each mark with numbered inspection pins. Tapping a pin opens that connection so you can take or upload photos. The snapshots are redrawn plans with pin locations and callouts from the engineer's drawings; the original sheets are not included.
-- Edit `js/config.js` to change fields, photo slots, connection types and statuses.
-- PDF built with jsPDF (bundled in `vendor/`).
-- See `NEXT-STEPS.md` for the plan for the real version; `demo/` has screenshots and a sample FINAL PDF.
+- **Signed in:** real logins (e-mail sign-in link, optional password, optional Google). Roles: crew, engineer, admin. Projects, connection records and photos live in Supabase behind row-level security. Every photo, submission and decision is stamped with the user's name, e-mail and the server time, and the PDF shows those stamps.
+- **Demo:** the login screen has a "Try the demo" button. Demo data is sample data only and stays in the visitor's browser.
+
+The public key in `js/cloud.js` is the Supabase publishable key. The database schema, rules and the admin function are kept outside this public repo.
