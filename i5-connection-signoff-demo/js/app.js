@@ -321,8 +321,8 @@
       const { error } = await CLOUD.reset(email); msg.innerHTML = error ? `<span class="bad">${esc(niceErr(error))}</span>` : 'If that address is invited, a link to set a new password is on its way.';
     },
     async googleIn() { const { error } = await CLOUD.google(); if (error) toast(niceErr(error), true); },
-    async demoIn() { location.hash = '#/'; await enterMode('demo', true); },
-    async leaveDemo() { location.hash = '#/'; await enterMode('cloud'); },
+    async demoIn() { history.replaceState(null, '', location.pathname + '#/'); await enterMode('demo', true); },
+    async leaveDemo() { history.replaceState(null, '', location.pathname + '#/'); await enterMode('cloud'); },
     async signOut() { await CLOUD.signOut(); ME = null; AUTH = { state: 'out' }; NOTICE = ''; URLS.clear(); location.hash = '#/'; render(); },
     async setTempPw(el) {
       const pw = prompt('New password for ' + el.dataset.email + ' (8 or more characters). Tell them in person.'); if (!pw) return;
