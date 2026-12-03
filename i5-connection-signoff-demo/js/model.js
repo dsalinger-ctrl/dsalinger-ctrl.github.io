@@ -44,5 +44,9 @@ window.M = (() => {
   const pinStatus = c => (isApproved(c) ? 'ok' : c.status === 'submitted' ? 'sub' : c.status === 'rejected' ? 'rej' : (c.status === 'revise' || c.status === 'reopened') ? 'rev' : ((c.photos || []).length ? 'prog' : 'none'));
   const sortConns = (a, b) => a.fields.markId.localeCompare(b.fields.markId, undefined, { numeric: true }) || (((a.pin || {}).order || 0) - ((b.pin || {}).order || 0));
   const summary = c => c.fields.markId || '(no mark yet)';
-  return { EDITABLE, APPROVED, REWORK, uid, now, localInput, fmtDT, fmtD, isEditable, isApproved, reviewRev, stats, latestRevision, decisionOf, photosOfRev, slotLabel, missing, summary, pinStatus, sortConns };
+  const roleName = r => ({ crew: 'Crew', engineer: 'Engineer', admin: 'Admin', staff: 'Admin' }[r] || r || '');
+  // Who did it: the server stamp (by / up) when the record came from the cloud, otherwise the name typed in the demo.
+  const who = e => { const b = e && (e.by || e.up); return b ? { name: b.name, email: b.email, role: b.role, ts: b.at, server: true } : { name: (e && e.who) || '', email: (e && e.email) || '', role: e && e.role, ts: e && (e.ts || e.uploadedAt), server: false }; };
+  const whoTxt = w => w.name + (w.email ? ' <' + w.email + '>' : '');
+  return { roleName, who, whoTxt, EDITABLE, APPROVED, REWORK, uid, now, localInput, fmtDT, fmtD, isEditable, isApproved, reviewRev, stats, latestRevision, decisionOf, photosOfRev, slotLabel, missing, summary, pinStatus, sortConns };
 })();

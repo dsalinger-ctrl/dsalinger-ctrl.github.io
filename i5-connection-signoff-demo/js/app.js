@@ -5,9 +5,10 @@
   const ROLES = {
     crew: { label: 'Crew', desc: 'Add connections, take photos, submit for review.' },
     engineer: { label: 'Engineer', desc: 'Review submitted connections. Only this role can approve.' },
-    staff: { label: 'I-5 staff', desc: 'View everything. Advisory comments and flags only; cannot approve.' }
+    admin: { label: 'Admin', desc: 'See every project and both crew and engineer progress. Manage users. Cannot approve.' }
   };
-  let ROLE = localStorage.getItem('role') || 'crew';
+  let MODE = 'cloud', ME = null, AUTH = { state: 'out' }, NOTICE = '';
+  let ROLE = localStorage.getItem('role') === 'engineer' ? 'engineer' : localStorage.getItem('role') === 'admin' || localStorage.getItem('role') === 'staff' ? 'admin' : 'crew';
   let FILTER = null, VIEW = null, lastHash = null, DDDATA = null;
   let MAPZ = 1, LAYER = null, PEDIT = { on: false, add: false, sel: null, kind: 'hang' };
   const URLS = new Map();
@@ -22,8 +23,8 @@
     const b = await DB.get('blobs', pid); if (!b) return ''; const u = URL.createObjectURL(b.blob); URLS.set(pid, u); return u;
   }
   async function hydrate(root = document) { for (const im of root.querySelectorAll('img[data-pid]')) { if (!im.getAttribute('src')) im.src = await urlOf(im.dataset.pid); } }
-  const addHist = (c, action) => c.history.push({ ts: M.now(), who: whoName(), role: ROLE, action });
-  function whoName() { return ROLE === 'engineer' ? (ENGP.name || 'Engineer') : ROLE === 'staff' ? 'I-5 staff' : (LASTINST || 'Crew'); }
+  const addHist = (c, action) => c.history.push({ ts: M.now(), who: whoName(), role: ROLE, email: ME ? ME.email : '', action });
+  function whoName() { if (MODE === 'cloud' && ME) return ME.name; return ROLE === 'engineer' ? (ENGP.name || 'Engineer') : ROLE === 'admin' ? 'Admin' : (LASTINST || 'Crew'); }
   let ENGP = {}, LASTINST = '';
 
   // ---------- views ----------
@@ -36,12 +37,13 @@
         <div class="muted">${esc([p.jurisdiction, p.codeBasis].filter(Boolean).join(' / ') || 'No jurisdiction entered')}</div>
         <div class="bar"><i style="width:${s.pct}%"></i></div><div class="muted">${s.approved} of ${s.total} approved${p.demo ? ' &middot; demo data' : ''}</div></a>`;
     }
+    const cloud = MODE === 'cloud', canNew = !cloud || ROLE !== 'crew';
     return `<h1>Projects</h1>
-      ${ps.length ? cards : `<div class="card empty"><h3>Nothing here yet</h3><p>Load the sample project to click through the whole flow, or start a new project.</p></div>`}
-      <div class="stack">${DDDATA ? '<button class="btn primary big" data-act="loadDD">Load Desert Diamond D19 / D20 (this computer only)</button><p class="muted small">Real client drawings. Loaded from a local folder that is never published.</p>' : ''}<button class="btn ${DDDATA ? '' : 'primary '}big" data-act="loadDemo">Load demo data</button>
-      <a class="btn big" href="#/new">New project</a>
-      ${ps.length ? '<button class="btn quiet" data-act="resetAll">Reset all data on this device</button>' : ''}</div>
-      <p class="muted small">Demo: everything is stored only in this browser (IndexedDB). Nothing is uploaded anywhere.</p>`;
+      ${ps.length ? cards : `<div class="card empty"><h3>Nothing here yet</h3><p>${cloud ? (canNew ? 'Start a new project.' : 'No projects are set up yet. Ask the engineer or Daniel.') : 'Load the sample project to click through the whole flow, or start a new project.'}</p></div>`}
+      <div class="stack">${!cloud && DDDATA ? '<button class="btn primary big" data-act="loadDD">Load Desert Diamond D19 / D20 (this computer only)</button><p class="muted small">Real client drawings. Loaded from a local folder that is never published.</p>' : ''}${!cloud ? `<button class="btn ${DDDATA ? '' : 'primary '}big" data-act="loadDemo">Load demo data</button>` : ''}
+      ${canNew ? '<a class="btn big" href="#/new">New project</a>' : ''}
+      ${!cloud && ps.length ? '<button class="btn quiet" data-act="resetAll">Reset all data on this device</button>' : ''}</div>
+      <p class="muted small">${cloud ? 'Records and photos are stored in the I-5 cloud database behind your login. Every photo, submission and decision is stamped with who did it and the server time.' : 'Demo: sample data only, stored in this browser (IndexedDB). Nothing is uploaded anywhere.'}</p>`;
   }
 
 
@@ -73,7 +75,7 @@
       ${editPanel}
       <div class="mapscroll ${PEDIT.on ? 'editing' : ''}" id="mapscroll"><div class="mapin ${MAPZ >= 4 ? 'zl' : ''}" id="mapin" style="--z:${MAPZ}"><img id="mapimg" data-pid="${m.snapId}" alt="Snapshot of ${esc(m.id)} with inspection pins">${conns.map(c => pinBtn(c, PEDIT.on ? 'selPin' : 'openPin')).join('')}</div></div>
       <div class="legend">${legend}</div>
-      <p class="muted small">Tap a pin to open its record and add photos. ${canEdit ? '' : 'Placing or moving pins is for the engineer and I-5 staff.'}</p>
+      <p class="muted small">Tap a pin to open its record and add photos. ${canEdit ? '' : 'Placing or moving pins is for the engineer and admin.'}</p>
       <details class="card"><summary><b>Source and open items [confirm]</b></summary><p class="small"><b>Source.</b> ${esc(m.source)}</p><p class="small">${esc(m.banner)}</p><ul class="small">${(m.confirm || []).map(t => `<li>${esc(t)}</li>`).join('')}</ul>${lc.length ? `<p class="small"><b>Location to confirm:</b> ${lc.map(c => esc(c.pin.label)).join(', ')}</p>` : ''}</details>
       <h3>Inspection points (${conns.length})</h3>${list}`;
   }
@@ -90,6 +92,13 @@
       <h3>Engineer of record</h3>
       ${inp('eorName', 'Name', e.name)}${inp('eorFirm', 'Firm', e.firm)}${inp('eorPe', 'PE license no.', e.pe)}${inp('eorState', 'PE state', e.state)}
       <button class="btn primary big" type="submit">Save project</button></form>`;
+  }
+
+  function whoDidWhat(conns) {
+    const by = {}, bump = (u, k) => { if (!u) return; const e = by[u.email] = by[u.email] || { name: u.name, role: u.role, photos: 0, submitted: 0, decisions: 0, comments: 0 }; e[k]++; };
+    conns.forEach(c => { (c.photos || []).forEach(p => bump(p.up, 'photos')); (c.revisions || []).forEach(r => { bump(r.submittedBy, 'submitted'); if (r.decision) bump(r.decision.by, 'decisions'); }); (c.comments || []).forEach(k => bump(k.by, 'comments')); });
+    const rows = Object.entries(by).map(([em, e]) => `<tr><td>${esc(e.name)}<div class="muted small">${esc(em)}</div></td><td>${esc(M.roleName(e.role))}</td><td>${e.photos}</td><td>${e.submitted}</td><td>${e.decisions}</td></tr>`).join('');
+    return `<details class="card" open><summary><b>Who did what (from the server stamps)</b></summary>${rows ? `<table class="wdw"><tr><th>Person</th><th>Role</th><th>Photos</th><th>Submitted</th><th>Decisions</th></tr>${rows}</table>` : '<p class="muted small">No photos, submissions or decisions yet.</p>'}</details>`;
   }
 
   async function viewProject(id) {
@@ -110,13 +119,14 @@
     const so = p.signoff;
     return `<a class="back" href="#/">&larr; All projects</a>
       <div class="row between"><h1>${esc(p.name)}</h1></div>
-      <div class="muted small">${esc([p.address, [p.jurisdiction, p.codeBasis].filter(Boolean).join(' / '), p.gc && 'GC: ' + p.gc, p.eor && p.eor.name && 'EOR: ' + p.eor.name + (p.eor.firm ? ', ' + p.eor.firm : '')].filter(Boolean).join('  |  '))} <a href="#/p/${id}/edit">Edit info</a></div>
+      <div class="muted small">${esc([p.address, [p.jurisdiction, p.codeBasis].filter(Boolean).join(' / '), p.gc && 'GC: ' + p.gc, p.eor && p.eor.name && 'EOR: ' + p.eor.name + (p.eor.firm ? ', ' + p.eor.firm : '')].filter(Boolean).join('  |  '))} ${ROLE !== 'crew' ? `<a href="#/p/${id}/edit">Edit info</a>` : ''}</div>
       <div class="card"><div class="row between"><b>${s.complete ? 'Complete' : 'In progress'}</b><span class="chip ${s.complete ? 's-ok' : 's-draft'}">${s.complete ? 'Complete' : s.approved + ' of ' + s.total + ' approved'}</span></div>
         <div class="bar big"><i style="width:${s.pct}%"></i></div>
         <div class="tiles"><div><b>${s.total}</b>Total</div><div><b>${s.submitted}</b>Submitted</div><div><b>${s.approved}</b>Approved</div><div><b>${s.needsRev}</b>Needs revision</div></div>
         ${s.draft ? `<div class="muted small">${s.draft} draft(s) not yet submitted</div>` : ''}</div>
       ${(p.marks || []).length ? '<h3>Marks &mdash; tap one to see the snapshot and inspection points</h3>' + p.marks.map(m => { const mc = conns.filter(c => c.pin && c.pin.mark === m.id), ms = M.stats(mc), lc = mc.filter(c => c.pin.locConfirm).length;
         return `<a class="card mark" href="#/m/${id}/${m.id}"><div class="row between"><b class="mark">${esc(m.id)}</b><span class="muted">${ms.approved} of ${ms.total} approved</span></div><div>${esc(m.name)}</div><div class="bar"><i style="width:${ms.pct}%"></i></div><div class="muted small">${mc.length} inspection points &middot; ${ms.submitted} submitted &middot; ${ms.needsRev} need revision${lc ? ` &middot; <span class="flag">${lc} location to confirm</span>` : ''}</div></a>`; }).join('') : ''}
+      ${ROLE === 'admin' && MODE === 'cloud' ? whoDidWhat(conns) : ''}
       <div class="stack">
         ${ROLE === 'crew' && !(p.marks || []).length ? '<button class="btn primary big" data-act="addConn">+ Add connection</button>' : ''}${ROLE === 'crew' && (p.marks || []).length ? '<button class="btn big" data-act="addConn">+ Add connection (not on a snapshot)</button>' : ''}
         <button class="btn big" data-act="exportPdf">${s.complete ? 'Export FINAL report (PDF)' : 'Export DRAFT report (PDF)'}</button>
@@ -142,7 +152,7 @@
     return `<label class="fld"><span>${esc(f.label)}${f.required ? ' <em>*</em>' : ''}</span>${input}</label>`;
   }
 
-  const thumb = (c, p, del) => `<div class="thumbwrap"><button class="thumb" data-act="viewPhoto" data-pid="${p.id}" aria-label="Open photo"><img data-pid="${p.id}" alt="${esc(M.slotLabel(p.slot))}">${(p.pins || []).length ? `<span class="pc">${p.pins.length} pin${p.pins.length > 1 ? 's' : ''}</span>` : ''}</button>${del ? `<button class="x" data-act="delPhoto" data-pid="${p.id}" aria-label="Delete photo">&times;</button>` : ''}</div>`;
+  const thumb = (c, p, del) => `<div class="thumbwrap"><button class="thumb" data-act="viewPhoto" data-pid="${p.id}" aria-label="Open photo"><img data-pid="${p.id}" alt="${esc(M.slotLabel(p.slot))}">${(p.pins || []).length ? `<span class="pc">${p.pins.length} pin${p.pins.length > 1 ? 's' : ''}</span>` : ''}</button>${del ? `<button class="x" data-act="delPhoto" data-pid="${p.id}" aria-label="Delete photo">&times;</button>` : ''}${p.up ? `<div class="cap">${esc(M.who(p).name)} &middot; ${esc(M.fmtDT(M.who(p).ts))}</div>` : ''}</div>`;
 
   async function viewConn(id) {
     const c = await DB.get('connections', id); if (!c) return '<p>Connection not found. <a href="#/">Back</a></p>';
@@ -154,7 +164,7 @@
       <div class="muted">Rev ${c.rev}${f.connId ? ' &middot; ' + esc(f.connId) : ''} &middot; ${esc([p.jurisdiction, p.codeBasis].filter(Boolean).join(' / '))}</div>`);
     // banners
     if (c.status === 'approved' || c.status === 'approved_noted') s.push(`<div class="banner ok"><b>Locked.</b> ${esc(CFG.status[c.status].label)} by ${esc(dec && dec.name)}. ${ROLE === 'crew' ? 'Editing will void the approval and reopen the record.' : ''}</div>`);
-    if (c.status === 'submitted') s.push(`<div class="banner info"><b>Submitted for review.</b> ${ROLE === 'crew' ? 'Locked while the engineer reviews.' : ''}</div>`);
+    if (c.status === 'submitted') { const sbm = (c.revisions[c.revisions.length - 1] || {}).submittedBy; s.push(`<div class="banner info"><b>Submitted for review.</b>${sbm ? ` By ${esc(sbm.name)} (${esc(sbm.email)}), ${esc(M.fmtDT(sbm.at))}.` : ''} ${ROLE === 'crew' ? 'Locked while the engineer reviews.' : ''}</div>`); }
     if (M.REWORK.includes(c.status)) s.push(`<div class="banner warn"><b>${esc(CFG.status[c.status].label)}.</b> ${dec && !dec.voided ? esc(dec.comment || '') : 'Approval was voided by an edit.'} ${ROLE === 'crew' ? `<br>Take new photos for <b>Rev ${c.rev}</b>. Earlier photos stay read-only.` : ''}</div>`);
     if (c.pin) s.push(await pinCard(c, p));
     // fields
@@ -183,17 +193,18 @@
     });
     // decision
     if (dec) s.push(`<section class="card dec"><h3>Engineer decision &mdash; Rev ${dec.rev}</h3><div class="row between">${stChip(dec.key)}${dec.voided ? '<span class="chip s-rej">VOIDED</span>' : ''}</div>
-      <div class="kvgrid"><div class="kv"><div class="k">Reviewer</div><div class="v">${esc(dec.name)}, ${esc(dec.firm)}</div></div><div class="kv"><div class="k">PE license</div><div class="v">${esc(dec.pe || '-')} ${esc(dec.peState || '')}</div></div><div class="kv"><div class="k">Date / time</div><div class="v">${esc(M.fmtDT(dec.at))}</div></div></div>
+      <div class="kvgrid"><div class="kv"><div class="k">Reviewer</div><div class="v">${esc(dec.name)}, ${esc(dec.firm)}</div></div><div class="kv"><div class="k">PE license</div><div class="v">${esc(dec.pe || '-')} ${esc(dec.peState || '')}</div></div><div class="kv"><div class="k">Date / time</div><div class="v">${esc(M.fmtDT(dec.at))}</div></div>${dec.by ? `<div class="kv"><div class="k">Recorded by (server time)</div><div class="v">${esc(M.whoTxt(M.who(dec)))}<br>${esc(M.fmtDT(dec.by.at))}</div></div>` : ''}</div>
       <div class="kv"><div class="k">Comment</div><div class="v">${esc(dec.comment || '-')}</div></div>${dec.signature ? `<div class="kv"><div class="k">Signature</div><img class="sigimg" src="${dec.signature}" alt="signature"></div>` : ''}${dec.stamp ? `<div class="kv"><div class="k">PE stamp</div><img class="sigimg" src="${dec.stamp}" alt="stamp"></div>` : ''}</section>`);
     // review panel
     if (c.status === 'submitted') s.push(reviewPanel(c, p));
     // comments
-    s.push(`<section class="card"><h3>Comments</h3>${(c.comments || []).map(k => `<div class="cm ${k.kind === 'flag' ? 'flagged' : ''}"><div class="muted small">${esc(k.who)} (${k.role === 'staff' ? 'I-5 staff' : esc(k.role)}) &middot; ${esc(M.fmtDT(k.ts))}${k.kind === 'flag' ? ' &middot; <b>FLAG</b>' : ''}</div>${esc(k.text)}</div>`).join('') || '<p class="muted">No comments yet.</p>'}
+    const stampLine = k => { const w = M.who(k); return `${esc(w.name)}${w.email ? ' &lt;' + esc(w.email) + '&gt;' : ''} (${esc(M.roleName(w.role))}) &middot; ${esc(M.fmtDT(w.ts))}${w.server ? ' (server time)' : ''}`; };
+    s.push(`<section class="card"><h3>Comments</h3>${(c.comments || []).map(k => `<div class="cm ${k.kind === 'flag' ? 'flagged' : ''}"><div class="muted small">${stampLine(k)}${k.kind === 'flag' ? ' &middot; <b>FLAG</b>' : ''}</div>${esc(k.text)}</div>`).join('') || '<p class="muted">No comments yet.</p>'}
       ${ROLE === 'engineer' ? '<p class="muted small">Engineer comments on the decision go in the review panel.</p>' : ''}
-      <label class="fld"><span>${ROLE === 'staff' ? 'Advisory comment (does not approve or reject)' : 'Add a comment'}</span><textarea id="newComment" rows="2"></textarea></label>
-      ${ROLE === 'staff' ? '<label class="chk"><input type="checkbox" id="newFlag"> Flag this connection as an issue</label>' : ''}
+      <label class="fld"><span>${ROLE === 'admin' ? 'Advisory comment (does not approve or reject)' : 'Add a comment'}</span><textarea id="newComment" rows="2"></textarea></label>
+      ${ROLE === 'admin' ? '<label class="chk"><input type="checkbox" id="newFlag"> Flag this connection as an issue</label>' : ''}
       <button class="btn" data-act="addComment">Post comment</button></section>`);
-    s.push(`<details class="card"><summary><b>History</b> (${c.history.length})</summary>${[...c.history].reverse().map(h => `<div class="hist"><span class="muted small">${esc(M.fmtDT(h.ts))}</span> ${esc(h.who)} (${h.role === 'staff' ? 'I-5 staff' : esc(h.role)}): ${esc(h.action)}</div>`).join('')}</details>`);
+    s.push(`<details class="card"><summary><b>History</b> (${c.history.length})</summary>${[...c.history].reverse().map(h => `<div class="hist"><span class="muted small">${stampLine(h)}</span><br>${esc(h.action)}</div>`).join('')}</details>`);
     // action bar
     let bar = '';
     if (canEdit) { const miss = M.missing(c); bar = `<div class="actionbar">${miss.length ? `<div class="miss">Missing: ${esc(miss.join(', '))}</div>` : ''}<button class="btn primary big" data-act="submitConn">Submit${c.rev ? ' Rev ' + c.rev : ''} for review</button>${c.status === 'draft' && !c.revisions.length && (!c.pin || c.pin.added) ? '<button class="btn quiet" data-act="delConn">Delete draft</button>' : ''}</div>`; }
@@ -287,7 +298,7 @@
     $('#modal').innerHTML = `<div class="sheet"><div class="mhead"><b>${esc(M.slotLabel(p.slot))} &middot; Rev ${p.rev}</b><button class="btn" data-act="closeViewer">Close</button></div>
       <div class="imgwrap ${VIEW.pin ? 'pinmode' : ''}" id="imgwrap"><img id="pinimg" data-pid="${p.id}" alt="">${(p.pins || []).map((pn, n) => `<span class="pin" style="left:${pn.x * 100}%;top:${pn.y * 100}%">${n + 1}</span>`).join('')}</div>
       <div class="row between"><button class="btn" data-act="navPhoto" data-d="-1" ${i === 0 ? 'disabled' : ''}>&larr; Prev</button><span class="muted small">${i + 1} / ${list.length}</span><button class="btn" data-act="navPhoto" data-d="1" ${i === list.length - 1 ? 'disabled' : ''}>Next &rarr;</button></div>
-      <div class="muted small meta">Taken: ${p.takenAt ? esc(M.fmtDT(p.takenAt)) : 'not in file (no EXIF time)'} &middot; Uploaded: ${esc(M.fmtDT(p.uploadedAt))}${p.gps ? ` &middot; GPS ${p.gps.lat}, ${p.gps.lon}` : ' &middot; no GPS'}</div>
+      <div class="muted small meta">Taken: ${p.takenAt ? esc(M.fmtDT(p.takenAt)) : 'not in file (no EXIF time)'} &middot; Uploaded: ${p.up ? esc(M.whoTxt(M.who(p))) + ', ' + esc(M.fmtDT(p.up.at)) + ' (server time)' : esc(M.fmtDT(p.uploadedAt))}${p.gps ? ` &middot; GPS ${p.gps.lat}, ${p.gps.lon}` : ' &middot; no GPS'}</div>
       ${canPin ? `<button class="btn ${VIEW.pin ? 'primary' : ''} big" data-act="togglePin">${VIEW.pin ? 'Tap the photo to place a pin (tap here to stop)' : 'Add pin markup'}</button>` : ''}
       ${(p.pins || []).map((pn, n) => `<div class="pinrow"><span class="pinb">${n + 1}</span>${canPin ? `<input data-pinnote="${n}" value="${esc(pn.note)}" placeholder="Note for pin ${n + 1}"><button class="btn quiet" data-act="delPin" data-n="${n}">Remove</button>` : `<span>${esc(pn.note || '(no note)')}</span>`}</div>`).join('')}</div>`;
     $('#modal').classList.add('open'); document.body.classList.add('noscroll'); hydrate($('#modal'));
@@ -298,6 +309,29 @@
   const ACT = {
     role(el) { ROLE = el.dataset.r; localStorage.setItem('role', ROLE); FILTER = null; closeViewer(); render(); },
     filter(el) { FILTER = el.dataset.k; render(); },
+    async pwLogin() {
+      const f = $('#loginForm'), email = f.email.value.trim().toLowerCase(), pw = f.password.value, msg = $('#loginMsg');
+      if (!email || !pw) { msg.innerHTML = '<span class="bad">Enter your e-mail and password.</span>'; return; }
+      msg.textContent = 'Signing in...'; const { error } = await CLOUD.password(email, pw);
+      if (error) { msg.innerHTML = `<span class="bad">${esc(niceErr(error))}</span>`; return; }
+      location.hash = '#/'; await enterMode('cloud');
+    },
+    async forgot() {
+      const f = $('#loginForm'), email = f.email.value.trim().toLowerCase(), msg = $('#loginMsg'); if (!email) { msg.innerHTML = '<span class="bad">Enter your e-mail address first.</span>'; return; }
+      const { error } = await CLOUD.reset(email); msg.innerHTML = error ? `<span class="bad">${esc(niceErr(error))}</span>` : 'If that address is invited, a link to set a new password is on its way.';
+    },
+    async googleIn() { const { error } = await CLOUD.google(); if (error) toast(niceErr(error), true); },
+    async demoIn() { location.hash = '#/'; await enterMode('demo'); },
+    async leaveDemo() { location.hash = '#/'; await enterMode('cloud'); },
+    async signOut() { await CLOUD.signOut(); ME = null; AUTH = { state: 'out' }; NOTICE = ''; URLS.clear(); location.hash = '#/'; render(); },
+    async setTempPw(el) {
+      const pw = prompt('New password for ' + el.dataset.email + ' (8 or more characters). Tell them in person.'); if (!pw) return;
+      try { await CLOUD.admin({ action: 'setPassword', user_id: el.dataset.uid, password: pw }); toast('Password set for ' + el.dataset.email); } catch (e) { toast(e.message, true); }
+    },
+    async setActive(el) {
+      try { await CLOUD.admin({ action: 'setActive', user_id: el.dataset.uid, active: el.dataset.on === '1' }); render(); } catch (e) { toast(e.message, true); }
+    },
+    async rmInvite(el) { if (!confirm('Remove the invitation for ' + el.dataset.email + '?')) return; try { await CLOUD.admin({ action: 'removeInvite', email: el.dataset.email }); render(); } catch (e) { toast(e.message, true); } },
     async loadDemo() { toast('Loading demo...'); const id = await DEMO.load(); FILTER = null; location.hash = '#/p/' + id; toast('Demo project loaded (sample data only)'); },
     async resetAll() { if (!confirm('Delete ALL projects and photos stored on this device?')) return; for (const s of ['projects', 'connections', 'blobs']) await DB.clear(s); URLS.clear(); render(); },
     async addConn() {
@@ -345,7 +379,7 @@
       if (!confirm('Editing an approved connection voids the approval and sends it back to review. Continue?')) return;
       const c = await curConn(); const r = c.revisions[c.revisions.length - 1]; if (r) r.voided = true;
       c.rev += 1; c.status = 'reopened'; addHist(c, `Approval voided; reopened as Rev ${c.rev}`);
-      const p = await DB.get('projects', c.projectId); if (p.signoff) { delete p.signoff; await DB.put('projects', p); }
+      if (MODE === 'demo') { const p = await DB.get('projects', c.projectId); if (p.signoff) { delete p.signoff; await DB.put('projects', p); } }
       await DB.put('connections', c); toast('Approval voided. Record reopened for edits.'); render();
     },
     async delPhoto(el) { const c = await curConn(); c.photos = c.photos.filter(p => p.id !== el.dataset.pid); await DB.del('blobs', el.dataset.pid); addHist(c, 'Removed a photo'); await DB.put('connections', c); render(); },
@@ -356,7 +390,7 @@
     async delPin(el) { const c = await curConn(); const p = c.photos.find(x => x.id === VIEW.pid); p.pins.splice(+el.dataset.n, 1); await DB.put('connections', c); paintViewer(c); },
     async addComment() {
       const t = $('#newComment').value.trim(); if (!t) return toast('Type a comment first', true);
-      const c = await curConn(); const flag = ROLE === 'staff' && $('#newFlag') && $('#newFlag').checked;
+      const c = await curConn(); const flag = ROLE === 'admin' && $('#newFlag') && $('#newFlag').checked;
       c.comments.push({ ts: M.now(), who: whoName(), role: ROLE, kind: flag ? 'flag' : 'comment', text: t }); addHist(c, flag ? 'Flagged an issue (advisory)' : 'Added a comment');
       await DB.put('connections', c); render();
     },
@@ -394,10 +428,10 @@
       toast('Building PDF...'); const id = routeId(), p = await DB.get('projects', id);
       const conns = (await DB.byProject(id)).sort(M.sortConns);
       if (!conns.length) return toast('Add at least one connection first', true);
-      const blobs = {}; for (const c of conns) for (const ph of c.photos) blobs[ph.id] = (await DB.get('blobs', ph.id)).blob;
+      const blobs = {}; for (const c of conns) for (const ph of c.photos) { const b = await DB.get('blobs', ph.id); if (b) blobs[ph.id] = b.blob; }
       for (const m of (p.marks || [])) { const b = await DB.get('blobs', m.snapId); if (b) blobs[m.snapId] = b.blob; }
-      p.reportRev = (p.reportRev || 0) + 1; await DB.put('projects', p);
-      const { doc, final, pages } = await PDF.build(p, conns, blobs);
+      p.reportRev = (p.reportRev || 0) + 1; if (MODE === 'demo' || ROLE !== 'crew') { try { await DB.put('projects', p); } catch (e) { /* report still builds */ } }
+      const { doc, final, pages } = await PDF.build(p, conns, blobs, { by: ME ? { name: ME.name, email: ME.email, role: ME.role } : null });
       const name = `${p.name.replace(/[^A-Za-z0-9]+/g, '_').slice(0, 50)}_${final ? 'FINAL' : 'DRAFT'}_rev${p.reportRev}.pdf`;
       doc.save(name); toast(`${final ? 'FINAL' : 'DRAFT'} report saved (${pages} pages)`);
     }
@@ -417,7 +451,7 @@
     if (PEDIT.add) {
       const k = MK.KIND[PEDIT.kind] || MK.KIND.other, n = conns.filter(c => c.pin.kind === PEDIT.kind).reduce((a, c) => Math.max(a, parseInt(c.pin.label.slice(1)) || 0), 0) + 1, label = k.prefix + n;
       const pin = { id: `${mid}-${k.prefix}${String(n).padStart(2, '0')}`, label, kind: PEDIT.kind, x, y, locConfirm: true, added: true, area: m.area,
-        locNote: `Placed by ${ROLE === 'engineer' ? 'the engineer' : 'I-5 staff'} on the snapshot; confirm against the drawing.`,
+        locNote: `Placed by ${ROLE === 'engineer' ? 'the engineer' : 'the admin'} on the snapshot; confirm against the drawing.`,
         spec: { type: '[confirm]', callout: 'Added on the snapshot. Not taken from the engineer\'s drawing [confirm].', hardware: '[confirm]', detail: '[confirm]', load: '[confirm]', confirm: ['Connection details for this added pin [confirm]'] } };
       const c = MK.makeConn(p, m, pin, conns.reduce((a, c2) => Math.max(a, c2.pin.order), 0) + 1, whoName()); c.history[0].role = ROLE;
       await DB.put('connections', c); PEDIT.add = false; PEDIT.sel = c.id; toast('Pin ' + label + ' added (flagged: location to confirm)');
@@ -433,6 +467,8 @@
   }
   document.addEventListener('change', async e => {
     const t = e.target;
+    if (t.dataset.roleuid) { const { error } = await CLOUD.sb.from('profiles').update({ role: t.value }).eq('id', t.dataset.roleuid); if (error) { toast(niceErr(error), true); render(); } else toast('Role changed to ' + M.roleName(t.value)); return; }
+    if (t.name === 'mode' && t.form && t.form.id === 'inviteForm') { $('#tmpPwFld').classList.toggle('hidden', t.value !== 'password'); return; }
     if (t.dataset.pk !== undefined) { PEDIT.kind = t.value; return; }
     if (t.dataset.pinnote !== undefined) { const c = await curConn(), p = c.photos.find(x => x.id === VIEW.pid); p.pins[+t.dataset.pinnote].note = t.value; await DB.put('connections', c); return; }
     if (t.dataset.f) {
@@ -455,7 +491,21 @@
     if (t.id === 'rvStamp' || t.id === 'soStamp') { const u = await stampOf(t.id); const pv = $('#rvStampPrev'); if (pv && u) { pv.src = u; pv.classList.remove('hidden'); } }
   });
   document.addEventListener('submit', async e => {
-    if (e.target.id !== 'projForm') return; e.preventDefault();
+    const fid = e.target.id;
+    if (fid === 'loginForm') {
+      e.preventDefault(); const email = e.target.email.value.trim().toLowerCase(), msg = $('#loginMsg'); if (!email) { msg.innerHTML = '<span class="bad">Enter your e-mail address.</span>'; return; }
+      msg.textContent = 'Sending...'; const { error } = await CLOUD.sendLink(email);
+      msg.innerHTML = error ? `<span class="bad">${esc(niceErr(error))}</span>` : '<b>Check your e-mail.</b> Open the link on this phone to finish signing in.'; return;
+    }
+    if (fid === 'nameForm') { e.preventDefault(); const name = e.target.name.value.trim(); if (!name) return; const { error } = await CLOUD.sb.from('profiles').update({ display_name: name }).eq('id', ME.id); if (error) return toast(niceErr(error), true); ME.name = name; toast('Name saved'); renderHeader(); return; }
+    if (fid === 'pwForm') { e.preventDefault(); const pw = e.target.pw.value; if (pw.length < 8) return toast('Use at least 8 characters', true); const { error } = await CLOUD.setPassword(pw); if (error) return toast(niceErr(error), true); e.target.reset(); NOTICE = ''; toast('Password saved'); return; }
+    if (fid === 'inviteForm') {
+      e.preventDefault(); const f = e.target, msg = $('#inviteMsg'); msg.textContent = 'Working...';
+      try { const r = await CLOUD.admin({ action: 'invite', email: f.email.value, display_name: f.name.value, role: f.role.value, mode: f.mode.value, password: f.password.value, redirectTo: location.origin + location.pathname });
+        NOTICE = (r.warning || r.note || 'Added.') + ' ' + f.email.value.trim(); await render(); NOTICE = ''; } catch (err) { msg.innerHTML = `<span class="bad">${esc(err.message)}</span>`; }
+      return;
+    }
+    if (fid !== 'projForm') return; e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target)), id = e.target.dataset.id;
     const old = id ? await DB.get('projects', id) : {};
     const p = { ...old, id: id || M.uid('pr'), name: fd.name.trim(), address: fd.address, jurisdiction: fd.jurisdiction, codeBasis: fd.codeBasis, gc: fd.gc, createdAt: old.createdAt || M.now(), reportRev: old.reportRev || 0,
@@ -464,6 +514,94 @@
   });
   window.addEventListener('keydown', e => { if (e.key === 'Escape' && VIEW) closeViewer(); });
 
+
+  // ---------- sign-in, account, users (cloud mode) ----------
+  const niceErr = e => { const m = (e && e.message) || String(e);
+    if (/Database error saving new user|not been invited/i.test(m)) return 'That e-mail address has not been invited yet. Ask Daniel to add you.';
+    if (/Invalid login/i.test(m)) return 'E-mail or password is not right. If you do not have a password yet, use "E-mail me a sign-in link".';
+    if (/rate limit|too many|only request this after/i.test(m)) return 'Too many e-mails were requested. Wait a minute and try again, or sign in with your password.';
+    return m; };
+  async function viewLogin() {
+    const st = await CLOUD.authSettings(), google = st.external && st.external.google;
+    const blocked = AUTH.state === 'inactive' ? 'Your account is turned off. Ask Daniel to turn it back on.' : AUTH.state === 'noaccess' ? 'This e-mail address has no access to the app. Ask Daniel to add you.' : AUTH.state === 'error' ? 'Could not load your account: ' + AUTH.message : '';
+    return `<h1>Sign in</h1>
+      ${NOTICE ? `<div class="banner info">${esc(NOTICE)}</div>` : ''}${blocked ? `<div class="banner warn">${esc(blocked)} ${AUTH.state !== 'error' && AUTH.email ? `<br><button class="btn" data-act="signOut">Use a different account</button>` : ''}</div>` : ''}
+      <form class="card" id="loginForm" novalidate>
+        <label class="fld"><span>Your e-mail address</span><input name="email" type="email" autocomplete="username" inputmode="email" placeholder="name@company.com" required></label>
+        <button class="btn primary big" type="submit">E-mail me a sign-in link</button>
+        <p class="muted small">Tap the link in the e-mail on this phone and you are in. No password needed.</p>
+        <details><summary>Sign in with a password instead</summary>
+          <label class="fld"><span>Password</span><input name="password" type="password" autocomplete="current-password"></label>
+          <div class="row gap"><button class="btn big" type="button" data-act="pwLogin">Sign in with password</button><button class="btn quiet" type="button" data-act="forgot">Forgot password</button></div>
+        </details>
+        <div id="loginMsg" class="small"></div>
+      </form>
+      ${google ? '<button class="btn big" data-act="googleIn">Continue with Google</button>' : ''}
+      <p class="muted small">Only people Daniel has invited can sign in. Every photo, submission and decision is stamped with your name, e-mail and the server time.</p>
+      <div class="card"><b>Just looking?</b><p class="muted small">The demo has sample data only. Nothing is saved to the cloud and no real project is shown.</p><button class="btn" data-act="demoIn">Try the demo</button></div>`;
+  }
+  async function viewMe() {
+    if (!ME) return '<p>Sign in first.</p>';
+    return `<a class="back" href="#/">&larr; Projects</a><h1>Your account</h1>
+      ${NOTICE ? `<div class="banner info">${esc(NOTICE)}</div>` : ''}
+      <form class="card" id="nameForm"><label class="fld"><span>Name shown on your photos and decisions</span><input name="name" value="${esc(ME.name)}" required></label>
+        <div class="kv"><div class="k">E-mail</div><div class="v">${esc(ME.email)}</div></div><div class="kv"><div class="k">Role</div><div class="v">${esc(M.roleName(ME.role))}</div></div>
+        <button class="btn primary" type="submit">Save name</button></form>
+      <form class="card" id="pwForm"><h3>Password (optional)</h3><p class="muted small">You can always use an e-mailed sign-in link. A password lets you sign in without waiting for an e-mail.</p>
+        <label class="fld"><span>New password (8+ characters)</span><input name="pw" type="password" autocomplete="new-password" minlength="8"></label><button class="btn" type="submit">Save password</button></form>
+      <button class="btn quiet" data-act="signOut">Sign out</button>`;
+  }
+  async function viewUsers() {
+    if (ROLE !== 'admin') return '<p>Only the admin can manage users. <a href="#/">Back</a></p>';
+    const sb = CLOUD.sb;
+    const [{ data: profs, error: e1 }, { data: invs, error: e2 }] = await Promise.all([sb.from('profiles').select('*').order('created_at'), sb.from('invites').select('*').is('accepted_at', null).order('created_at')]);
+    if (e1 || e2) return `<div class="card err">${esc((e1 || e2).message)}</div>`;
+    const roleSel = (id, v) => `<select data-roleuid="${id}">${['crew', 'engineer', 'admin'].map(r => `<option value="${r}" ${r === v ? 'selected' : ''}>${M.roleName(r)}</option>`).join('')}</select>`;
+    const cards = profs.map(u => `<div class="card user ${u.active ? '' : 'off'}"><div class="row between"><b>${esc(u.display_name || u.email)}</b>${u.active ? '' : '<span class="chip s-rej">Off</span>'}</div>
+        <div class="muted small">${esc(u.email)} &middot; last seen ${u.last_seen ? esc(M.fmtDT(u.last_seen)) : 'never'}</div>
+        <div class="row gap" style="margin-top:8px">${roleSel(u.id, u.role)}<button class="btn" data-act="setTempPw" data-uid="${u.id}" data-email="${esc(u.email)}">Set password</button>${u.id === ME.id ? '' : `<button class="btn quiet" data-act="setActive" data-uid="${u.id}" data-on="${u.active ? 0 : 1}">${u.active ? 'Turn off' : 'Turn on'}</button>`}</div></div>`).join('');
+    const pend = invs.map(i => `<div class="card"><div class="row between"><span><b>${esc(i.display_name || i.email)}</b> <span class="muted small">${esc(i.email)}</span></span><span class="chip s-draft">${esc(M.roleName(i.role))} &middot; not signed in yet</span></div>
+        <button class="btn quiet" data-act="rmInvite" data-email="${esc(i.email)}">Remove invitation</button></div>`).join('');
+    return `<a class="back" href="#/">&larr; Projects</a><h1>Users</h1>
+      ${NOTICE ? `<div class="banner info">${esc(NOTICE)}</div>` : ''}
+      <form class="card" id="inviteForm"><h3>Invite someone</h3>
+        <label class="fld"><span>E-mail address</span><input name="email" type="email" required placeholder="name@gmail.com"></label>
+        <label class="fld"><span>Name</span><input name="name" placeholder="First Last"></label>
+        <label class="fld"><span>Role</span><select name="role"><option value="crew">Crew (upload photos, submit)</option><option value="engineer">Engineer (the only role that approves)</option><option value="admin">Admin (see everything, manage users)</option></select></label>
+        <label class="fld"><span>How should they get in?</span><select name="mode"><option value="allow">Just allow this e-mail (they request a sign-in link themselves)</option><option value="email">Send an invitation e-mail now</option><option value="password">Create the account with a temporary password</option></select></label>
+        <label class="fld hidden" id="tmpPwFld"><span>Temporary password (8+ characters, tell them in person)</span><input name="password" minlength="8" autocomplete="off"></label>
+        <button class="btn primary big" type="submit">Add person</button><div id="inviteMsg" class="small"></div></form>
+      ${pend ? '<h3>Waiting to sign in for the first time</h3>' + pend : ''}
+      <h3>People (${profs.length})</h3>${cards}`;
+  }
+  function renderHeader() {
+    const cloud = MODE === 'cloud';
+    $('#roles').classList.toggle('hidden', cloud);
+    $('#who').classList.toggle('hidden', !(cloud && ME));
+    if (cloud && ME) {
+      $('#who').innerHTML = `<a href="#/me" class="whoname">${esc(ME.name)}</a> <span class="rolechip r-${ME.role}">${esc(M.roleName(ME.role))}</span>${ME.role === 'admin' ? ' <a href="#/users" class="navlink">Users</a>' : ''} <button class="btn quiet sm" data-act="signOut">Sign out</button>`;
+      $('#roleDesc').textContent = ROLES[ROLE].desc;
+    } else if (cloud) $('#roleDesc').textContent = '';
+    else { document.querySelectorAll('#roles button').forEach(b => b.classList.toggle('on', b.dataset.r === ROLE)); $('#roleDesc').textContent = ROLES[ROLE].desc; }
+    $('#demoTag').classList.toggle('hidden', !(MODE === 'demo'));
+    $('#leaveDemo').classList.toggle('hidden', MODE !== 'demo');
+    document.title = MODE === 'demo' ? 'I-5 Connection Sign-off (demo)' : 'I-5 Connection Sign-off';
+  }
+  async function enterMode(m) {
+    sessionStorage.setItem('mode', m); URLS.clear(); closeViewer(); FILTER = null; LAYER = null;
+    if (m === 'demo') {
+      await window.LOCALDB.open(); window.DB = window.LOCALDB; MODE = 'demo'; ME = null; AUTH = { state: 'out' };
+      DDDATA = await MK.probe(); ENGP = (await kv.get('engProfile')) || {}; LASTINST = (await kv.get('lastInstaller')) || ''; ROLE = ['crew', 'engineer', 'admin'].includes(ROLE) ? ROLE : 'crew';
+    } else {
+      window.DB = CLOUD.DB; MODE = 'cloud'; DDDATA = null; ME = null;
+      const hs = await CLOUD.takeHashSession(); AUTH = await CLOUD.me(); ME = AUTH.state === 'ok' ? AUTH.me : null;
+      if (ME) { ROLE = ME.role; ENGP = (await kv.get('engProfile')) || {}; ENGP.name = ENGP.name || ME.name; LASTINST = ME.name; CLOUD.touch(ME.id); }
+      NOTICE = hs && hs.error ? 'That sign-in link did not work: ' + hs.error + ' Request a new one.' : '';
+      if (ME && hs && (hs.type === 'invite' || hs.type === 'recovery')) { NOTICE = 'Welcome. You can set a password here if you want one (optional).'; location.hash = '#/me'; }
+    }
+    render();
+  }
+
   // ---------- render ----------
   async function render() {
     const h = location.hash || '#/', parts = h.slice(2).split('/'), y = scrollY;
@@ -471,21 +609,24 @@
     if (parts[0] !== 'c') { /* leaving connection */ if (VIEW) closeViewer(); }
     let html;
     try {
-      if (parts[0] === 'p' && parts[1]) html = parts[2] === 'edit' ? await viewProjectForm(parts[1]) : parts[2] === 'signoff' ? await viewSignoff(parts[1]) : await viewProject(parts[1]);
+      if (MODE === 'cloud' && !ME) html = await viewLogin();
+      else if (parts[0] === 'me') html = await viewMe();
+      else if (parts[0] === 'users') html = await viewUsers();
+      else if (parts[0] === 'p' && parts[1]) html = parts[2] === 'edit' ? await viewProjectForm(parts[1]) : parts[2] === 'signoff' ? await viewSignoff(parts[1]) : await viewProject(parts[1]);
       else if (parts[0] === 'c' && parts[1]) html = await viewConn(parts[1]);
       else if (parts[0] === 'm' && parts[1] && parts[2]) html = await viewMark(parts[1], decodeURIComponent(parts[2]));
       else if (parts[0] === 'new') html = await viewProjectForm();
       else html = await viewHome();
     } catch (err) { html = `<div class="card err">Something went wrong: ${esc(err.message)}</div>`; console.error(err); }
     $('#app').innerHTML = html; hydrate(); initSigs();
-    document.querySelectorAll('#roles button').forEach(b => b.classList.toggle('on', b.dataset.r === ROLE));
-    $('#roleDesc').textContent = ROLES[ROLE].desc;
+    renderHeader();
     scrollTo(0, routeKey === lastHash ? y : 0); lastHash = routeKey;
   }
   window.addEventListener('hashchange', render);
   (async () => {
-    await DB.open(); DDDATA = await MK.probe(); ENGP = (await kv.get('engProfile')) || {}; LASTINST = (await kv.get('lastInstaller')) || '';
     $('#roles').innerHTML = Object.entries(ROLES).map(([k, r]) => `<button data-act="role" data-r="${k}">${r.label}</button>`).join('');
-    render();
+    CLOUD.sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT' && MODE === 'cloud') setTimeout(() => { ME = null; AUTH = { state: 'out' }; URLS.clear(); render(); }, 0); });
+    await enterMode(sessionStorage.getItem('mode') === 'demo' ? 'demo' : 'cloud');
   })();
+  window.addEventListener('unhandledrejection', e => { toast((e.reason && e.reason.message) || 'Something went wrong', true); });
 })();
