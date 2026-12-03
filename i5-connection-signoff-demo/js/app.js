@@ -40,7 +40,7 @@
     const cloud = MODE === 'cloud', canNew = !cloud || ROLE !== 'crew';
     return `<h1>Projects</h1>
       ${ps.length ? cards : `<div class="card empty"><h3>Nothing here yet</h3><p>${cloud ? (canNew ? 'Start a new project.' : 'No projects are set up yet. Ask the engineer or Daniel.') : 'Load the sample project to click through the whole flow, or start a new project.'}</p></div>`}
-      <div class="stack">${!cloud && DDDATA ? '<button class="btn primary big" data-act="loadDD">Load Desert Diamond D19 / D20 (this computer only)</button><p class="muted small">Real client drawings. Loaded from a local folder that is never published.</p>' : ''}${!cloud ? `<button class="btn ${DDDATA ? '' : 'primary '}big" data-act="loadDemo">Load demo data</button>` : ''}
+      <div class="stack">${!cloud && DDDATA ? '<button class="btn primary big" data-act="loadDD">Load Desert Diamond D19 / D20 (public demo)</button><p class="muted small">Redrawn decor snapshots with tappable pins. Photos stay in this browser.</p>' : ''}${!cloud ? `<button class="btn ${DDDATA ? '' : 'primary '}big" data-act="loadDemo">Load demo data</button>` : ''}
       ${canNew ? '<a class="btn big" href="#/new">New project</a>' : ''}
       ${!cloud && ps.length ? '<button class="btn quiet" data-act="resetAll">Reset all data on this device</button>' : ''}</div>
       <p class="muted small">${cloud ? 'Records and photos are stored in the I-5 cloud database behind your login. Every photo, submission and decision is stamped with who did it and the server time.' : 'Demo: sample data only, stored in this browser (IndexedDB). Nothing is uploaded anywhere.'}</p>`;
@@ -321,7 +321,7 @@
       const { error } = await CLOUD.reset(email); msg.innerHTML = error ? `<span class="bad">${esc(niceErr(error))}</span>` : 'If that address is invited, a link to set a new password is on its way.';
     },
     async googleIn() { const { error } = await CLOUD.google(); if (error) toast(niceErr(error), true); },
-    async demoIn() { location.hash = '#/'; await enterMode('demo'); },
+    async demoIn() { location.hash = '#/'; await enterMode('demo', true); },
     async leaveDemo() { location.hash = '#/'; await enterMode('cloud'); },
     async signOut() { await CLOUD.signOut(); ME = null; AUTH = { state: 'out' }; NOTICE = ''; URLS.clear(); location.hash = '#/'; render(); },
     async setTempPw(el) {
@@ -345,7 +345,7 @@
       if (!DDDATA) return toast('Local D19 / D20 data is not available here', true);
       const ex = await DB.get('projects', DDDATA.project.id); if (ex && !confirm('Reload D19 / D20 from the drawings? This replaces the current records and photos for these two marks on this device.')) return;
       toast('Loading D19 / D20...'); for (const p of (await DB.byProject(DDDATA.project.id)).flatMap(c => c.photos)) await DB.del('blobs', p.id);
-      const id = await MK.loadLocal(DDDATA); FILTER = null; location.hash = '#/p/' + id; toast('D19 / D20 loaded (stays on this computer)');
+      const id = await MK.loadLocal(DDDATA); FILTER = null; location.hash = '#/p/' + id; toast('D19 / D20 loaded (stays in this browser)');
     },
     layer(el) { LAYER.k = el.dataset.k; render(); },
     zoom(el) {
@@ -583,15 +583,16 @@
       $('#roleDesc').textContent = ROLES[ROLE].desc;
     } else if (cloud) $('#roleDesc').textContent = '';
     else { document.querySelectorAll('#roles button').forEach(b => b.classList.toggle('on', b.dataset.r === ROLE)); $('#roleDesc').textContent = ROLES[ROLE].desc; }
+    $('#demoBar').classList.toggle('hidden', MODE !== 'demo');
     $('#demoTag').classList.toggle('hidden', !(MODE === 'demo'));
     $('#leaveDemo').classList.toggle('hidden', MODE !== 'demo');
     document.title = MODE === 'demo' ? 'I-5 Connection Sign-off (demo)' : 'I-5 Connection Sign-off';
   }
-  async function enterMode(m) {
+  async function enterMode(m, landing) {
     sessionStorage.setItem('mode', m); URLS.clear(); closeViewer(); FILTER = null; LAYER = null;
     if (m === 'demo') {
       await window.LOCALDB.open(); window.DB = window.LOCALDB; MODE = 'demo'; ME = null; AUTH = { state: 'out' };
-      DDDATA = await MK.probe(); ENGP = (await kv.get('engProfile')) || {}; LASTINST = (await kv.get('lastInstaller')) || ''; ROLE = ['crew', 'engineer', 'admin'].includes(ROLE) ? ROLE : 'crew';
+      DDDATA = await MK.probe(); if (DDDATA && !(await DB.get('projects', DDDATA.project.id))) { try { await MK.loadLocal(DDDATA); } catch (e) { console.error(e); } } ENGP = (await kv.get('engProfile')) || {}; LASTINST = (await kv.get('lastInstaller')) || ''; ROLE = ['crew', 'engineer', 'admin'].includes(ROLE) ? ROLE : 'crew';
     } else {
       window.DB = CLOUD.DB; MODE = 'cloud'; DDDATA = null; ME = null;
       const hs = await CLOUD.takeHashSession(); AUTH = await CLOUD.me(); ME = AUTH.state === 'ok' ? AUTH.me : null;
@@ -599,6 +600,7 @@
       NOTICE = hs && hs.error ? 'That sign-in link did not work: ' + hs.error + ' Request a new one.' : '';
       if (ME && hs && (hs.type === 'invite' || hs.type === 'recovery')) { NOTICE = 'Welcome. You can set a password here if you want one (optional).'; location.hash = '#/me'; }
     }
+    if (m === 'demo' && DDDATA && (landing || !location.hash || location.hash === '#/') && await DB.get('projects', DDDATA.project.id)) { const h = '#/m/' + DDDATA.project.id + '/' + DDDATA.marks[0].id; if (location.hash !== h) { location.hash = h; return; } }
     render();
   }
 
@@ -626,7 +628,8 @@
   (async () => {
     $('#roles').innerHTML = Object.entries(ROLES).map(([k, r]) => `<button data-act="role" data-r="${k}">${r.label}</button>`).join('');
     CLOUD.sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT' && MODE === 'cloud') setTimeout(() => { ME = null; AUTH = { state: 'out' }; URLS.clear(); render(); }, 0); });
-    await enterMode(sessionStorage.getItem('mode') === 'demo' ? 'demo' : 'cloud');
+    const authReturn = /(access_token|error_description|token_hash)=/.test(location.hash), stored = sessionStorage.getItem('mode'), hasSession = !!localStorage.getItem('i5-signoff-auth');
+    await enterMode(authReturn || stored === 'cloud' || (stored !== 'demo' && hasSession) ? 'cloud' : 'demo');   // logged-out visitors land in the public D19 / D20 demo
   })();
   window.addEventListener('unhandledrejection', e => { toast((e.reason && e.reason.message) || 'Something went wrong', true); });
 })();
