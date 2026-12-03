@@ -105,3 +105,6 @@ header .btn.quiet{color:#fff;opacity:.9}
 header .btn{background:transparent;color:#fff;border-color:#fff;min-height:36px}
 header .btn.quiet{border-color:transparent;text-decoration:underline}
 .wdw{width:100%;border-collapse:collapse;margin-top:8px;font-size:14px}.wdw th,.wdw td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:top}.wdw th{font-size:12px;color:var(--mute);text-transform:uppercase}
+
+.demobar{background:#fff4d6;color:#4a3b00;border-bottom:1px solid #e3c86a;padding:8px 14px;font-size:13px;line-height:1.35}
+.demobar .lnk{background:none;border:0;padding:0;color:#7a4b00;font:inherit;font-weight:700;text-decoration:underline;cursor:pointer}

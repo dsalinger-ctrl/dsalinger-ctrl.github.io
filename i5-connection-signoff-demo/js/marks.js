@@ -1,5 +1,5 @@
 /* Mark level: Project > Mark > snapshot with numbered pins. One pin = one connection record.
-   Real project content (snapshots + pin data) is loaded from the local-only folder dd-local/ and is never part of the public demo. */
+   Redrawn D19 / D20 snapshots + pin data are published in dd-local/ as a public demo (approved by Daniel). Live records live in Supabase behind login. */
 window.MK = (() => {
   const KIND = { hang: { label: 'Hang points', prefix: 'H', type: 'Hanging rod / point', cat: 'Structural' }, seam: { label: 'Seams', prefix: 'S', type: 'Wall / bolting seam', cat: 'Decor' }, other: { label: 'Other', prefix: 'X', type: '', cat: '' } };
   const STATUS_LABEL = { none: 'Not started', prog: 'Photos in progress', sub: 'Submitted', ok: 'Approved', rev: 'Revise', rej: 'Rejected' };
