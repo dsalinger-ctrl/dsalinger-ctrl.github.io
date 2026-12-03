@@ -1,5 +1,5 @@
 /* IndexedDB wrapper. Stores: projects, connections (photo metadata inside), blobs (compressed photos), kv. */
-window.DB = (() => {
+window.LOCALDB = window.DB = (() => {
   let db;
   const open = () => new Promise((res, rej) => {
     const r = indexedDB.open('i5-connection-signoff', 1);
