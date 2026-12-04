@@ -781,7 +781,12 @@
      },
      "area": "High Stakes - Entry Cloud Feature"
     }
-   ]
+   ],
+   "scale": {
+    "ftPerPx": 0.01233111111111111,
+    "groupRadiusFt": 1,
+    "note": "From 1x1 framing members on DS19/DS20 (107 PDF pt \u2248 23.746 in, 258 PDF pt \u2248 57.273 in); snapshot is 1.5 px per PDF pt."
+   }
   },
   {
    "id": "D20",
@@ -1066,7 +1071,12 @@
      },
      "area": "High Stakes - VIP Reception (VIP Host 260, Ah3.11)"
     }
-   ]
+   ],
+   "scale": {
+    "ftPerPx": 0.01233111111111111,
+    "groupRadiusFt": 1,
+    "note": "From 1x1 framing members on DS19/DS20 (107 PDF pt \u2248 23.746 in, 258 PDF pt \u2248 57.273 in); snapshot is 1.5 px per PDF pt."
+   }
   }
  ]
 }

@@ -20,7 +20,7 @@ window.MK = (() => {
     if (pin.kind === 'hang') Object.assign(f, { fastenerDia: '1/4" eyebolt [confirm]', rodSize: '#3 Gripple cable', designer: 'Exeltech/Bowman', sheetDetail: (mark.id === 'D19' ? 'DS19' : 'DS20') + ' / DS0.2-3' });
     if (pin.kind === 'seam') Object.assign(f, { fastenerDia: '1/4" bolts [confirm hardware]', designer: 'Exeltech/Bowman', sheetDetail: mark.id === 'D19' ? 'DS19 seam note' : 'DS20 seam note' });
     const c = { id: 'cn-' + project.id + '-' + pin.id, projectId: project.id, status: 'draft', rev: 0, fields: f, photos: [], revisions: [], comments: [], history: [], designLoad: '', createdAt: M.now(),
-      pin: { mark: mark.id, label: pin.label, kind: pin.kind, x: pin.x, y: pin.y, order, locConfirm: !!pin.locConfirm, locNote: pin.locNote || '', added: !!pin.added },
+      pin: { id: pin.id, mark: mark.id, label: pin.label, kind: pin.kind, x: pin.x, y: pin.y, order, locConfirm: !!pin.locConfirm, locNote: pin.locNote || '', added: !!pin.added },
       spec: { type: sp.type || '', callout: sp.callout || '', hardware: sp.hardware || '', detail: sp.detail || '', load: sp.load || '[confirm]', confirm: sp.confirm || [] } };
     c.history.push({ ts: M.now(), who: who || 'System', role: 'admin', action: pin.added ? 'Pin added on the snapshot' : 'Record created from the engineer\'s drawing' });
     return c;
@@ -33,7 +33,9 @@ window.MK = (() => {
       const src = (window.DD_SNAPS && window.DD_SNAPS[m.id]) || ('dd-local/' + m.snap);
       const blob = await (await fetch(src)).blob(), snapId = 'snap-' + pr.id + '-' + m.id;
       await DB.put('blobs', { id: snapId, blob });
-      marks.push({ id: m.id, name: m.name, area: m.area, w: m.w, h: m.h, snapId, source: m.source, banner: m.banner, confirm: m.confirm });
+      const mk = { id: m.id, name: m.name, area: m.area, w: m.w, h: m.h, snapId, source: m.source, banner: m.banner, confirm: m.confirm, scale: m.scale || null, pins: m.pins || [], stops: m.stops || [], stopsManual: !!m.stopsManual };
+      if (window.ST) ST.ensure(mk, mk.pins);
+      marks.push(mk);
     }
     const project = { ...pr, createdAt: M.now(), reportRev: 0, marks };
     await DB.put('projects', project);
