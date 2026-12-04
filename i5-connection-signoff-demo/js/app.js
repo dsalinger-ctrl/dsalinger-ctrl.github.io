@@ -27,70 +27,14 @@
   function whoName() { if (MODE === 'cloud' && ME) return ME.name; return ROLE === 'engineer' ? (ENGP.name || 'Engineer') : ROLE === 'admin' ? 'Admin' : (LASTINST || 'Crew'); }
   let ENGP = {}, LASTINST = '';
 
+  const crewCtx = { DB: () => window.DB, esc, toast, urlOf, addHist: (c, t) => addHist(c, t), who: () => whoName(), mode: () => MODE, me: () => ME,
+    act: n => ACT[n](), ensureDemo: async () => { if (MODE === 'demo' && DDDATA) await MK.loadLocal(DDDATA); } };
+
   // ---------- views ----------
 
   const isSimple = () => ROLE === 'crew';
-  function nextPhotoSlot(c) {
-    const have = new Set((c.photos || []).filter(p => p.rev === c.rev).map(p => p.slot));
-    const req = (CFG.slots || []).find(s => s.req && !have.has(s.key));
-    return (req && req.key) || 'extra';
-  }
-  async function viewCrewSimple() {
-    const parts = (location.hash || '#/').slice(2).split('/');
-    let projects = (await DB.all('projects')).filter(p => (p.marks || []).length);
-    if (!projects.length && DDDATA) {
-      try { await MK.loadLocal(DDDATA); } catch (e) { console.error(e); }
-      projects = (await DB.all('projects')).filter(p => (p.marks || []).length);
-    }
-    if (!projects.length) return '<div class="card empty"><h3>Nothing to photograph yet</h3><p>Ask Daniel or the engineer to set up a mark.</p></div>';
-    const marks = [];
-    for (const pr of projects) for (const m of pr.marks) marks.push({ pr, m });
-    let pid, mid;
-    if (parts[0] === 'c' && parts[1]) {
-      const c = await DB.get('connections', parts[1]);
-      if (c && c.pin) { pid = c.projectId; mid = c.pin.mark; if (!SELPIN) SELPIN = c.id; }
-    }
-    if (parts[0] === 'm' && parts[1] && parts[2]) { pid = parts[1]; mid = decodeURIComponent(parts[2]); }
-    const pack = marks.find(x => x.pr.id === pid && x.m.id === mid) || marks[0];
-    const pr = pack.pr, m = pack.m;
-    const want = '#/m/' + pr.id + '/' + encodeURIComponent(m.id);
-    if (location.hash !== want && parts[0] !== 'c') history.replaceState(null, '', location.pathname + location.search + want);
-    const many = marks.some(x => x.pr.id !== marks[0].pr.id);
-    const opts = marks.map(x => {
-      const sel = x.pr.id === pr.id && x.m.id === m.id;
-      const label = x.m.id + (x.m.name ? ' — ' + x.m.name : '') + (many ? ' (' + x.pr.name + ')' : '');
-      return `<option value="#/m/${x.pr.id}/${encodeURIComponent(x.m.id)}" ${sel ? 'selected' : ''}>${esc(label)}</option>`;
-    }).join('');
-    const conns = (await DB.byProject(pr.id)).filter(c => c.pin && c.pin.mark === m.id).sort((a, b) => (a.pin.order || 0) - (b.pin.order || 0));
-    const src = await urlOf(m.snapId);
-    const pins = conns.map(c => {
-      const has = (c.photos || []).length > 0, lab = c.pin.label;
-      return `<button type="button" class="mpin k-${c.pin.kind} ${has ? 'haspic' : 'nopic'} ${SELPIN === c.id ? 'sel' : ''}" style="left:${c.pin.x * 100}%;top:${c.pin.y * 100}%" data-act="openPin" data-cid="${c.id}" aria-label="${esc(lab)}${has ? ', photo taken' : ''}">${esc(lab)}${has ? '<span class="pchk" aria-hidden="true">✓</span>' : ''}</button>`;
-    }).join('');
-    let sheet = '';
-    if (SELPIN) {
-      const c = conns.find(x => x.id === SELPIN) || await DB.get('connections', SELPIN);
-      if (c) {
-        const pics = (c.photos || []).filter(ph => ph.rev === (c.rev || 0));
-        const can = M.isEditable(c);
-        const thumbs = pics.map(ph => `<button type="button" class="thumb" data-act="viewPhoto" data-pid="${ph.id}" aria-label="Open photo"><img data-pid="${ph.id}" alt=""></button>`).join('');
-        const lock = c.status === 'submitted' ? 'This point is with the engineer.' : M.isApproved(c) ? 'Approved.' : 'This point is locked.';
-        sheet = `<div class="pinsheet" role="dialog" aria-label="${esc(c.fields.connId || c.pin.label)}">
-          <div class="sheethd"><b>${esc(c.fields.connId || c.pin.label)}</b><button type="button" class="sheetx" data-act="closePin" aria-label="Close">×</button></div>
-          ${thumbs ? `<div class="thumbs">${thumbs}</div>` : ''}
-          ${can ? `<label class="btn primary big take" for="takePic">Take a picture</label>
-            <input id="takePic" type="file" accept="image/*" capture="environment" hidden data-cid="${c.id}" data-slot="auto">`
-            : `<p class="muted">${lock}</p>`}
-        </div>`;
-      }
-    }
-    return `<label class="markpick"><span class="vh">Mark</span><select id="markPick" aria-label="Choose a mark">${opts}</select></label>
-      <div class="mapscroll simplemap" id="mapscroll"><div class="mapin" id="mapin" style="--z:1"><img id="mapimg" alt="${esc(m.id)} ${esc(m.name || '')}" ${src ? `src="${src}"` : ''}>${pins}</div></div>
-      ${sheet}
-      ${MODE === 'demo' ? '<p class="switchdemo"><button type="button" class="lnk" data-act="demoAsEng">Engineer view (demo)</button></p>' : ''}`;
-  }
 
-    async function viewHome() {
+  async function viewHome() {
     const ps = (await DB.all('projects')).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
     let cards = '';
     for (const p of ps) {
@@ -541,7 +485,6 @@
       if (c.rev > 0) addHist(c, `Edited: ${fl.label}`);
       await DB.put('connections', c); if (fl.key === 'deviation') render(); return;
     }
-    if (t.id === 'markPick') { SELPIN = null; location.hash = t.value; return; }
     if (t.dataset.slot && t.files.length) {
       const c = t.dataset.cid ? await DB.get('connections', t.dataset.cid) : await curConn();
       if (!c || !M.isEditable(c)) return; toast('Saving photo...');
@@ -549,7 +492,7 @@
       try {
         for (const file of t.files) {
           const r = await IMG.process(file), id = M.uid('ph');
-          const slot = t.dataset.slot === 'auto' ? nextPhotoSlot(c) : t.dataset.slot;
+          const slot = t.dataset.slot;
           await DB.put('blobs', { id, blob: r.blob });
           c.photos.push({ id, slot, rev: c.rev, w: r.w, h: r.h, takenAt: r.takenAt, gps: r.gps, uploadedAt: M.now(), pins: [], bytes: r.blob.size, origBytes: r.origBytes });
           addHist(c, `Added photo: ${M.slotLabel(slot)} (Rev ${c.rev})`);
@@ -648,7 +591,6 @@
     const cloud = MODE === 'cloud';
     const simple = isSimple() && !(cloud && !ME);
     document.body.classList.toggle('simple', simple);
-    document.body.classList.toggle('sheetopen', simple && !!SELPIN);
     $('#roles').classList.toggle('hidden', cloud || isSimple());
     $('#roleDesc').classList.toggle('hidden', cloud || isSimple());
     $('#who').classList.toggle('hidden', !(cloud && ME));
@@ -663,7 +605,7 @@
     document.title = MODE === 'demo' ? 'I-5 Connection Sign-off (demo)' : 'I-5 Connection Sign-off';
   }
   async function enterMode(m, landing) {
-    sessionStorage.setItem('mode', m); URLS.clear(); closeViewer(); FILTER = null; LAYER = null; SELPIN = null;
+    sessionStorage.setItem('mode', m); URLS.clear(); closeViewer(); FILTER = null; LAYER = null; SELPIN = null; CREW.reset(); CREW.reset();
     if (m === 'demo') {
       await window.LOCALDB.open(); window.DB = window.LOCALDB; MODE = 'demo'; ME = null; AUTH = { state: 'out' };
       DDDATA = await MK.probe(); if (DDDATA && !(await DB.get('projects', DDDATA.project.id))) { try { await MK.loadLocal(DDDATA); } catch (e) { console.error(e); } } ENGP = (await kv.get('engProfile')) || {}; LASTINST = (await kv.get('lastInstaller')) || ''; if (landing) ROLE = 'crew'; else ROLE = ['crew', 'engineer', 'admin'].includes(ROLE) ? ROLE : 'crew';
@@ -684,10 +626,10 @@
     const routeKey = parts[0] + '/' + (parts[1] || '') + '/' + (parts[2] || '');
     if (parts[0] !== 'c') { /* leaving connection */ if (VIEW) closeViewer(); }
     let html;
+    if (isSimple() && !(MODE === 'cloud' && !ME) && parts[0] !== 'me') { try { await CREW.show(crewCtx); } catch (err) { console.error(err); $('#app').innerHTML = `<div class="card err">Something went wrong: ${esc(err.message)}</div>`; } renderHeader(); return; }
     try {
       if (MODE === 'cloud' && !ME) html = await viewLogin();
       else if (parts[0] === 'me') html = await viewMe();
-      else if (isSimple()) html = await viewCrewSimple();
       else if (parts[0] === 'users') html = await viewUsers();
       else if (parts[0] === 'p' && parts[1]) html = parts[2] === 'edit' ? await viewProjectForm(parts[1]) : parts[2] === 'signoff' ? await viewSignoff(parts[1]) : await viewProject(parts[1]);
       else if (parts[0] === 'c' && parts[1]) html = await viewConn(parts[1]);
