@@ -108,3 +108,28 @@ header .btn.quiet{border-color:transparent;text-decoration:underline}
 
 .demobar{background:#fff4d6;color:#4a3b00;border-bottom:1px solid #e3c86a;padding:8px 14px;font-size:13px;line-height:1.35}
 .demobar .lnk{background:none;border:0;padding:0;color:#7a4b00;font:inherit;font-weight:700;text-decoration:underline;cursor:pointer}
+
+/* ---- simple crew view: dropdown, pins, Take a picture ---- */
+body.simple main{max-width:none;padding:10px 12px 24px}
+body.simple.sheetopen main{padding-bottom:220px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.markpick{display:block;margin:0 0 10px}
+.markpick select{width:100%;min-height:56px;font-size:18px;font-weight:800;border-radius:12px;padding:0 40px 0 14px;appearance:none;-webkit-appearance:none;background:#fff url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='20' height='12' viewBox='0 0 20 12'><path d='M2 2l8 8 8-8' fill='none' stroke='%233a4248' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/></svg>") no-repeat right 14px center}
+.simplemap{max-height:none;height:calc(100dvh - 170px);min-height:280px;border-width:2px;border-radius:12px}
+body.simple .mpin{z-index:2}
+body.simple .mpin.k-hang,body.simple .mpin.k-other{width:44px;height:44px;font-size:14px}
+body.simple .mpin.k-seam{width:22px;height:22px;border-radius:5px;font-size:0}
+body.simple .mpin.k-seam::after{content:'';position:absolute;inset:-11px}
+body.simple .mpin.nopic{background:#5c6570}
+body.simple .mpin.haspic{background:#2e8b3e}
+body.simple .mpin.sel{box-shadow:0 0 0 4px var(--amber);z-index:4}
+.pchk{position:absolute;right:-6px;top:-6px;width:18px;height:18px;border-radius:50%;background:#fff;color:#2e8b3e;font:800 12px/18px system-ui,sans-serif;box-shadow:0 0 0 1.5px #2e8b3e}
+.pinsheet{position:fixed;left:0;right:0;bottom:0;z-index:25;background:#fff;border-top:2px solid var(--line);padding:14px 16px calc(16px + env(safe-area-inset-bottom));border-radius:16px 16px 0 0;box-shadow:0 -8px 28px rgba(0,0,0,.18);max-width:760px;margin:0 auto}
+.pinsheet .sheethd{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.pinsheet .sheethd b{font-size:20px}
+.sheetx{width:44px;height:44px;border:0;background:#eee;border-radius:50%;font-size:28px;line-height:1;color:var(--ink);cursor:pointer}
+.btn.take{min-height:64px;font-size:20px;border-radius:14px}
+body.simple #toast{bottom:auto;top:18px;transform:translate(-50%,-20px)}
+body.simple #toast.show{transform:translate(-50%,0)}
+.switchdemo{text-align:center;margin:14px 0 0;font-size:13px}
+.switchdemo .lnk{background:none;border:0;padding:8px;color:var(--mute);font:inherit;text-decoration:underline;cursor:pointer}

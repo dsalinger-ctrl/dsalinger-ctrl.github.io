@@ -9,13 +9,13 @@
   };
   let MODE = 'cloud', ME = null, AUTH = { state: 'out' }, NOTICE = '';
   let ROLE = localStorage.getItem('role') === 'engineer' ? 'engineer' : localStorage.getItem('role') === 'admin' || localStorage.getItem('role') === 'staff' ? 'admin' : 'crew';
-  let FILTER = null, VIEW = null, lastHash = null, DDDATA = null;
+  let FILTER = null, VIEW = null, lastHash = null, DDDATA = null, SELPIN = null;
   let MAPZ = 1, LAYER = null, PEDIT = { on: false, add: false, sel: null, kind: 'hang' };
   const URLS = new Map();
   const kv = { get: k => DB.get('kv', k), set: (k, v) => DB.put('kv', v, k) };
   const stChip = k => `<span class="chip ${CFG.status[k].cls}">${esc(CFG.status[k].label)}</span>`;
   const routeId = () => (location.hash.match(/#\/[pc]\/([^/]+)/) || [])[1];
-  const curConn = async () => DB.get('connections', routeId());
+  const curConn = async () => (SELPIN && await DB.get('connections', SELPIN)) || DB.get('connections', routeId());
   const toastEl = $('#toast'); let tt;
   function toast(msg, bad) { toastEl.textContent = msg; toastEl.className = 'show' + (bad ? ' bad' : ''); clearTimeout(tt); tt = setTimeout(() => toastEl.className = '', 3200); }
   async function urlOf(pid) {
@@ -28,7 +28,69 @@
   let ENGP = {}, LASTINST = '';
 
   // ---------- views ----------
-  async function viewHome() {
+
+  const isSimple = () => ROLE === 'crew';
+  function nextPhotoSlot(c) {
+    const have = new Set((c.photos || []).filter(p => p.rev === c.rev).map(p => p.slot));
+    const req = (CFG.slots || []).find(s => s.req && !have.has(s.key));
+    return (req && req.key) || 'extra';
+  }
+  async function viewCrewSimple() {
+    const parts = (location.hash || '#/').slice(2).split('/');
+    let projects = (await DB.all('projects')).filter(p => (p.marks || []).length);
+    if (!projects.length && DDDATA) {
+      try { await MK.loadLocal(DDDATA); } catch (e) { console.error(e); }
+      projects = (await DB.all('projects')).filter(p => (p.marks || []).length);
+    }
+    if (!projects.length) return '<div class="card empty"><h3>Nothing to photograph yet</h3><p>Ask Daniel or the engineer to set up a mark.</p></div>';
+    const marks = [];
+    for (const pr of projects) for (const m of pr.marks) marks.push({ pr, m });
+    let pid, mid;
+    if (parts[0] === 'c' && parts[1]) {
+      const c = await DB.get('connections', parts[1]);
+      if (c && c.pin) { pid = c.projectId; mid = c.pin.mark; if (!SELPIN) SELPIN = c.id; }
+    }
+    if (parts[0] === 'm' && parts[1] && parts[2]) { pid = parts[1]; mid = decodeURIComponent(parts[2]); }
+    const pack = marks.find(x => x.pr.id === pid && x.m.id === mid) || marks[0];
+    const pr = pack.pr, m = pack.m;
+    const want = '#/m/' + pr.id + '/' + encodeURIComponent(m.id);
+    if (location.hash !== want && parts[0] !== 'c') history.replaceState(null, '', location.pathname + location.search + want);
+    const many = marks.some(x => x.pr.id !== marks[0].pr.id);
+    const opts = marks.map(x => {
+      const sel = x.pr.id === pr.id && x.m.id === m.id;
+      const label = x.m.id + (x.m.name ? ' — ' + x.m.name : '') + (many ? ' (' + x.pr.name + ')' : '');
+      return `<option value="#/m/${x.pr.id}/${encodeURIComponent(x.m.id)}" ${sel ? 'selected' : ''}>${esc(label)}</option>`;
+    }).join('');
+    const conns = (await DB.byProject(pr.id)).filter(c => c.pin && c.pin.mark === m.id).sort((a, b) => (a.pin.order || 0) - (b.pin.order || 0));
+    const src = await urlOf(m.snapId);
+    const pins = conns.map(c => {
+      const has = (c.photos || []).length > 0, lab = c.pin.label;
+      return `<button type="button" class="mpin k-${c.pin.kind} ${has ? 'haspic' : 'nopic'} ${SELPIN === c.id ? 'sel' : ''}" style="left:${c.pin.x * 100}%;top:${c.pin.y * 100}%" data-act="openPin" data-cid="${c.id}" aria-label="${esc(lab)}${has ? ', photo taken' : ''}">${esc(lab)}${has ? '<span class="pchk" aria-hidden="true">✓</span>' : ''}</button>`;
+    }).join('');
+    let sheet = '';
+    if (SELPIN) {
+      const c = conns.find(x => x.id === SELPIN) || await DB.get('connections', SELPIN);
+      if (c) {
+        const pics = (c.photos || []).filter(ph => ph.rev === (c.rev || 0));
+        const can = M.isEditable(c);
+        const thumbs = pics.map(ph => `<button type="button" class="thumb" data-act="viewPhoto" data-pid="${ph.id}" aria-label="Open photo"><img data-pid="${ph.id}" alt=""></button>`).join('');
+        const lock = c.status === 'submitted' ? 'This point is with the engineer.' : M.isApproved(c) ? 'Approved.' : 'This point is locked.';
+        sheet = `<div class="pinsheet" role="dialog" aria-label="${esc(c.fields.connId || c.pin.label)}">
+          <div class="sheethd"><b>${esc(c.fields.connId || c.pin.label)}</b><button type="button" class="sheetx" data-act="closePin" aria-label="Close">×</button></div>
+          ${thumbs ? `<div class="thumbs">${thumbs}</div>` : ''}
+          ${can ? `<label class="btn primary big take" for="takePic">Take a picture</label>
+            <input id="takePic" type="file" accept="image/*" capture="environment" hidden data-cid="${c.id}" data-slot="auto">`
+            : `<p class="muted">${lock}</p>`}
+        </div>`;
+      }
+    }
+    return `<label class="markpick"><span class="vh">Mark</span><select id="markPick" aria-label="Choose a mark">${opts}</select></label>
+      <div class="mapscroll simplemap" id="mapscroll"><div class="mapin" id="mapin" style="--z:1"><img id="mapimg" alt="${esc(m.id)} ${esc(m.name || '')}" ${src ? `src="${src}"` : ''}>${pins}</div></div>
+      ${sheet}
+      ${MODE === 'demo' ? '<p class="switchdemo"><button type="button" class="lnk" data-act="demoAsEng">Engineer view (demo)</button></p>' : ''}`;
+  }
+
+    async function viewHome() {
     const ps = (await DB.all('projects')).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
     let cards = '';
     for (const p of ps) {
@@ -355,7 +417,9 @@
       document.querySelectorAll('[data-act=zoom]').forEach(b => b.classList.toggle('on', +b.dataset.z === z));
       sc.scrollLeft = cx * mi.offsetWidth - sc.clientWidth / 2; sc.scrollTop = cy * mi.offsetHeight - sc.clientHeight / 2;
     },
-    openPin(el) { location.hash = '#/c/' + el.dataset.cid; },
+    openPin(el) { if (isSimple()) { SELPIN = el.dataset.cid; render(); return; } location.hash = '#/c/' + el.dataset.cid; },
+    closePin() { SELPIN = null; render(); },
+    demoAsEng() { ROLE = 'engineer'; localStorage.setItem('role', ROLE); SELPIN = null; FILTER = null; render(); },
     gotoPin(el) { if (el.dataset.cid) location.hash = '#/c/' + el.dataset.cid; },
     pinEdit() { if (ROLE === 'crew') return; PEDIT.on = !PEDIT.on; PEDIT.add = false; PEDIT.sel = null; render(); },
     pinAdd() { PEDIT.add = !PEDIT.add; PEDIT.sel = null; render(); },
@@ -477,16 +541,22 @@
       if (c.rev > 0) addHist(c, `Edited: ${fl.label}`);
       await DB.put('connections', c); if (fl.key === 'deviation') render(); return;
     }
+    if (t.id === 'markPick') { SELPIN = null; location.hash = t.value; return; }
     if (t.dataset.slot && t.files.length) {
-      const c = await curConn(); if (!M.isEditable(c)) return; toast('Compressing photo...');
-      for (const file of t.files) {
-        const r = await IMG.process(file), id = M.uid('ph');
-        await DB.put('blobs', { id, blob: r.blob });
-        c.photos.push({ id, slot: t.dataset.slot, rev: c.rev, w: r.w, h: r.h, takenAt: r.takenAt, gps: r.gps, uploadedAt: M.now(), pins: [], bytes: r.blob.size, origBytes: r.origBytes });
-        addHist(c, `Added photo: ${M.slotLabel(t.dataset.slot)} (Rev ${c.rev})`);
-        toast(`Photo added (${Math.round(r.origBytes / 1024)} KB to ${Math.round(r.blob.size / 1024)} KB)`);
-      }
-      await DB.put('connections', c); render(); return;
+      const c = t.dataset.cid ? await DB.get('connections', t.dataset.cid) : await curConn();
+      if (!c || !M.isEditable(c)) return; toast('Saving photo...');
+      const take = document.querySelector('label.take'); if (take) take.textContent = 'Saving…';
+      try {
+        for (const file of t.files) {
+          const r = await IMG.process(file), id = M.uid('ph');
+          const slot = t.dataset.slot === 'auto' ? nextPhotoSlot(c) : t.dataset.slot;
+          await DB.put('blobs', { id, blob: r.blob });
+          c.photos.push({ id, slot, rev: c.rev, w: r.w, h: r.h, takenAt: r.takenAt, gps: r.gps, uploadedAt: M.now(), pins: [], bytes: r.blob.size, origBytes: r.origBytes });
+          addHist(c, `Added photo: ${M.slotLabel(slot)} (Rev ${c.rev})`);
+        }
+        await DB.put('connections', c); toast('Photo saved');
+      } catch (err) { toast((err && err.message) || 'Could not save the photo', true); }
+      t.value = ''; render(); return;
     }
     if (t.id === 'rvStamp' || t.id === 'soStamp') { const u = await stampOf(t.id); const pv = $('#rvStampPrev'); if (pv && u) { pv.src = u; pv.classList.remove('hidden'); } }
   });
@@ -576,7 +646,11 @@
   }
   function renderHeader() {
     const cloud = MODE === 'cloud';
-    $('#roles').classList.toggle('hidden', cloud);
+    const simple = isSimple() && !(cloud && !ME);
+    document.body.classList.toggle('simple', simple);
+    document.body.classList.toggle('sheetopen', simple && !!SELPIN);
+    $('#roles').classList.toggle('hidden', cloud || isSimple());
+    $('#roleDesc').classList.toggle('hidden', cloud || isSimple());
     $('#who').classList.toggle('hidden', !(cloud && ME));
     if (cloud && ME) {
       $('#who').innerHTML = `<a href="#/me" class="whoname">${esc(ME.name)}</a> <span class="rolechip r-${ME.role}">${esc(M.roleName(ME.role))}</span>${ME.role === 'admin' ? ' <a href="#/users" class="navlink">Users</a>' : ''} <button class="btn quiet sm" data-act="signOut">Sign out</button>`;
@@ -589,10 +663,10 @@
     document.title = MODE === 'demo' ? 'I-5 Connection Sign-off (demo)' : 'I-5 Connection Sign-off';
   }
   async function enterMode(m, landing) {
-    sessionStorage.setItem('mode', m); URLS.clear(); closeViewer(); FILTER = null; LAYER = null;
+    sessionStorage.setItem('mode', m); URLS.clear(); closeViewer(); FILTER = null; LAYER = null; SELPIN = null;
     if (m === 'demo') {
       await window.LOCALDB.open(); window.DB = window.LOCALDB; MODE = 'demo'; ME = null; AUTH = { state: 'out' };
-      DDDATA = await MK.probe(); if (DDDATA && !(await DB.get('projects', DDDATA.project.id))) { try { await MK.loadLocal(DDDATA); } catch (e) { console.error(e); } } ENGP = (await kv.get('engProfile')) || {}; LASTINST = (await kv.get('lastInstaller')) || ''; ROLE = ['crew', 'engineer', 'admin'].includes(ROLE) ? ROLE : 'crew';
+      DDDATA = await MK.probe(); if (DDDATA && !(await DB.get('projects', DDDATA.project.id))) { try { await MK.loadLocal(DDDATA); } catch (e) { console.error(e); } } ENGP = (await kv.get('engProfile')) || {}; LASTINST = (await kv.get('lastInstaller')) || ''; if (landing) ROLE = 'crew'; else ROLE = ['crew', 'engineer', 'admin'].includes(ROLE) ? ROLE : 'crew';
     } else {
       window.DB = CLOUD.DB; MODE = 'cloud'; DDDATA = null; ME = null;
       const hs = await CLOUD.takeHashSession(); AUTH = await CLOUD.me(); ME = AUTH.state === 'ok' ? AUTH.me : null;
@@ -613,6 +687,7 @@
     try {
       if (MODE === 'cloud' && !ME) html = await viewLogin();
       else if (parts[0] === 'me') html = await viewMe();
+      else if (isSimple()) html = await viewCrewSimple();
       else if (parts[0] === 'users') html = await viewUsers();
       else if (parts[0] === 'p' && parts[1]) html = parts[2] === 'edit' ? await viewProjectForm(parts[1]) : parts[2] === 'signoff' ? await viewSignoff(parts[1]) : await viewProject(parts[1]);
       else if (parts[0] === 'c' && parts[1]) html = await viewConn(parts[1]);
@@ -629,7 +704,7 @@
     $('#roles').innerHTML = Object.entries(ROLES).map(([k, r]) => `<button data-act="role" data-r="${k}">${r.label}</button>`).join('');
     CLOUD.sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT' && MODE === 'cloud') setTimeout(() => { ME = null; AUTH = { state: 'out' }; URLS.clear(); render(); }, 0); });
     const authReturn = /(access_token|error_description|token_hash)=/.test(location.hash), stored = sessionStorage.getItem('mode'), hasSession = !!localStorage.getItem('i5-signoff-auth');
-    await enterMode(authReturn || stored === 'cloud' || (stored !== 'demo' && hasSession) ? 'cloud' : 'demo');   // logged-out visitors land in the public D19 / D20 demo
+    await enterMode(authReturn || stored === 'cloud' || (stored !== 'demo' && hasSession) ? 'cloud' : 'demo', true);
   })();
   window.addEventListener('unhandledrejection', e => { toast((e.reason && e.reason.message) || 'Something went wrong', true); });
 })();
