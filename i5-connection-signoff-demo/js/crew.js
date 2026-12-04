@@ -4,23 +4,26 @@
 window.CREW = (() => {
   const Z_MIN = 1, Z_MAX = 10;
   let X = null, root = null, seq = 0;
-  const S = { marks: [], mi: -1, conns: [], sel: 0, z: 1, tx: 0, ty: 0, fw: 0, fh: 0, vw: 0, vh: 0, busy: false, mark: null };
+  const S = { marks: [], mi: -1, conns: [], stops: [], sel: 0, z: 1, tx: 0, ty: 0, fw: 0, fh: 0, vw: 0, vh: 0, busy: false, mark: null };
   const q = s => root.querySelector(s);
   const esc = s => X.esc(s);
   const title = s => String(s || '').toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase());
-  const stateOf = c => {
-    if (M.isApproved(c)) return 'ok';
-    if (c.status === 'submitted') return 'sent';
-    if (M.photosOfRev(c, c.rev).length) return 'done';
-    return M.REWORK.includes(c.status) ? 'redo' : 'todo';
+  const members = st => (st && st.members) || [];
+  const stateOf = st => ST.statusOf(members(st));
+  const isDone = st => ST.isDone(members(st));
+  const editable = st => members(st).some(c => M.isEditable(c));
+  const photosOf = st => {
+    const seen = new Set(), out = [];
+    members(st).forEach(c => M.photosOfRev(c, c.rev).forEach(p => { if (!seen.has(p.id)) { seen.add(p.id); out.push(p); } }));
+    return out;
   };
-  const isDone = c => ['done', 'sent', 'ok'].includes(stateOf(c));
-  const kindLabel = c => (MK.KIND[c.pin.kind] || MK.KIND.other).label.replace(/s$/, '');
-  const nextSlot = c => {
-    const have = new Set(M.photosOfRev(c, c.rev).map(p => p.slot));
+  const kindLabel = st => st.kindText || 'Photo stop';
+  const nextSlot = st => {
+    const have = new Set(photosOf(st).map(p => p.slot));
     const need = (CFG.slots || []).find(s => s.req && !have.has(s.key));
     return need ? need.key : 'extra';
   };
+  const pinKind = st => (st.holes || []).some(h => h.kind === 'hang') ? 'hang' : ((st.holes || []).some(h => h.kind === 'seam') ? 'seam' : 'other');
 
   const SKELETON = `<div class="crew">
     <div class="ctop">
@@ -68,46 +71,50 @@ window.CREW = (() => {
     z2 = Math.min(Z_MAX, Math.max(Z_MIN, z2)); const wx = (cx - S.tx) / S.z, wy = (cy - S.ty) / S.z;
     S.z = z2; S.tx = cx - wx * z2; S.ty = cy - wy * z2; apply(anim);
   }
-  function centerOn(c, z, anim) {
-    S.z = Math.min(Z_MAX, Math.max(Z_MIN, z)); S.tx = S.vw / 2 - c.pin.x * S.fw * S.z; S.ty = S.vh / 2 - c.pin.y * S.fh * S.z; apply(anim);
+  function centerOn(st, z, anim) {
+    S.z = Math.min(Z_MAX, Math.max(Z_MIN, z)); S.tx = S.vw / 2 - st.x * S.fw * S.z; S.ty = S.vh / 2 - st.y * S.fh * S.z; apply(anim);
   }
-  const zoomFor = c => (c.pin.kind === 'seam' ? 4.5 : 3);
+  const zoomFor = st => (pinKind(st) === 'seam' ? 4.5 : 3);
 
   // ---------- paint ----------
   function paintPins() {
-    q('#cpins').innerHTML = S.conns.map((c, i) => `<div class="cpin k-${c.pin.kind} ${stateOf(c)}${i === S.sel ? ' cur' : ''}" data-i="${i}" style="left:${c.pin.x * 100}%;top:${c.pin.y * 100}%" role="button" aria-label="${esc(c.pin.label)}"><span>${esc(c.pin.label)}</span></div>`).join('');
+    q('#cpins').innerHTML = S.stops.map((st, i) => `<div class="cpin k-${pinKind(st)} ${stateOf(st)}${i === S.sel ? ' cur' : ''}${st.n > 1 ? ' multi' : ''}" data-i="${i}" style="left:${st.x * 100}%;top:${st.y * 100}%" role="button" aria-label="${esc(st.label)} covers ${esc(st.cover)}"><span>${esc(st.label)}</span>${st.n > 1 ? `<i class="cn">${st.n}</i>` : ''}</div>`).join('');
   }
   function paintPinStates() {
     q('#cpins').querySelectorAll('.cpin').forEach(el => {
-      const i = +el.dataset.i, c = S.conns[i]; el.className = `cpin k-${c.pin.kind} ${stateOf(c)}${i === S.sel ? ' cur' : ''}`;
+      const i = +el.dataset.i, st = S.stops[i]; if (!st) return;
+      el.className = `cpin k-${pinKind(st)} ${stateOf(st)}${i === S.sel ? ' cur' : ''}${st.n > 1 ? ' multi' : ''}`;
     });
   }
   function paintProgress() {
-    const n = S.conns.length, d = S.conns.filter(isDone).length;
+    const n = S.stops.length, d = S.stops.filter(isDone).length;
     q('#cnum').textContent = d + ' / ' + n; q('#cbar').style.width = (n ? d / n * 100 : 0) + '%';
     q('#cprog').classList.toggle('all', n > 0 && d === n);
   }
   async function paintDock() {
-    const c = S.conns[S.sel]; if (!c) { q('#cinfo').innerHTML = '<b>No points on this mark yet</b>'; q('#ctake').classList.add('off'); q('#ccam').disabled = true; return; }
-    const st = stateOf(c), pics = M.photosOfRev(c, c.rev), can = M.isEditable(c) && !S.busy, dec = M.decisionOf(c);
-    const msg = { todo: 'No photo yet', redo: 'Engineer asked for changes' + (dec && !dec.voided && dec.comment ? ': ' + dec.comment : ''), done: pics.length + (pics.length > 1 ? ' photos' : ' photo') + ' saved', sent: 'With the engineer', ok: 'Approved' }[st];
-    q('#cinfo').innerHTML = `<div class="cwho"><span class="clab">${esc(c.pin.label)}</span><span class="cmsg ${st}">${esc(kindLabel(c))} · ${esc(msg)}</span></div>
+    const st = S.stops[S.sel]; if (!st) { q('#cinfo').innerHTML = '<b>No photo stops on this mark yet</b>'; q('#ctake').classList.add('off'); q('#ccam').disabled = true; return; }
+    const ss = stateOf(st), pics = photosOf(st), can = editable(st) && !S.busy;
+    const redo = members(st).map(c => M.decisionOf(c)).find(d => d && !d.voided && d.comment);
+    const msg = { todo: 'No photo yet', redo: 'Engineer asked for changes' + (redo ? ': ' + redo.comment : ''), done: pics.length + (pics.length > 1 ? ' photos' : ' photo') + ' saved', sent: 'With the engineer', ok: 'Approved' }[ss];
+    const cover = st.n > 1 ? `Covers ${esc(st.cover)}` : '';
+    q('#cinfo').innerHTML = `<div class="cwho"><span class="clab">${esc(st.label)}</span><span class="cmsg ${ss}">${esc(kindLabel(st))} · ${esc(msg)}</span></div>
+      ${cover ? `<div class="ccover">${cover}</div>` : ''}
       <div class="cthumbs">${pics.slice(-4).map(p => `<button type="button" class="cthumb" data-pid="${p.id}" aria-label="View photo"><img data-pid="${p.id}" alt=""></button>`).join('')}</div>`;
     q('#cinfo').querySelectorAll('img[data-pid]').forEach(async im => { im.src = await X.urlOf(im.dataset.pid); });
-    const label = S.busy ? 'Saving…' : !M.isEditable(c) ? (st === 'ok' ? 'Approved' : 'With the engineer') : pics.length ? 'Take another picture' : 'Take a picture';
+    const label = S.busy ? 'Saving…' : !editable(st) ? (ss === 'ok' ? 'Approved' : 'With the engineer') : pics.length ? 'Take another picture' : 'Take a picture';
     q('#ctext').textContent = label; q('#ctake').classList.toggle('off', !can); q('#ctake').classList.toggle('busy', S.busy); q('#ccam').disabled = !can;
   }
   function paintAll() { paintPins(); paintPinStates(); paintProgress(); paintDock(); }
 
   // ---------- selection ----------
   function select(i, zoom, anim = true) {
-    if (!S.conns.length) return; S.sel = (i + S.conns.length) % S.conns.length;
+    if (!S.stops.length) return; S.sel = (i + S.stops.length) % S.stops.length;
     paintPinStates(); paintDock();
-    if (zoom) { const c = S.conns[S.sel]; centerOn(c, Math.max(S.z, zoomFor(c)), anim); }
+    if (zoom) { const st = S.stops[S.sel]; centerOn(st, Math.max(S.z, zoomFor(st)), anim); }
   }
   const nextTodo = from => {
-    const n = S.conns.length;
-    for (let k = 1; k <= n; k++) { const i = (from + k) % n, st = stateOf(S.conns[i]); if (st === 'todo' || st === 'redo') return i; }
+    const n = S.stops.length;
+    for (let k = 1; k <= n; k++) { const i = (from + k) % n, ss = stateOf(S.stops[i]); if (ss === 'todo' || ss === 'redo') return i; }
     return -1;
   };
 
@@ -126,6 +133,9 @@ window.CREW = (() => {
     const hash = '#/m/' + pack.pr.id + '/' + encodeURIComponent(pack.m.id); if (location.hash !== hash) history.replaceState(null, '', location.pathname + location.search + hash);
     const conns = (await X.DB().byProject(pack.pr.id)).filter(c => c.pin && c.pin.mark === pack.m.id).sort((a, b) => (a.pin.order || 0) - (b.pin.order || 0));
     if (mine !== seq) return; S.conns = conns;
+    const mutated = ST.ensure(pack.m, conns);
+    if (mutated) { try { await X.DB().put('projects', pack.pr); } catch (e) { /* crew may not be able to save the project; stops still work in this session */ } }
+    S.stops = ST.list(pack.m, conns);
     layout(); const src = await X.urlOf(pack.m.snapId); if (mine !== seq) return;
     const img = q('#cimg'); img.onload = null; img.src = src; S.z = 1; S.tx = 0; S.ty = 0; apply(false);
     S.sel = Math.max(0, nextTodo(-1)); paintAll();
@@ -145,15 +155,16 @@ window.CREW = (() => {
     clearTimeout(flash.t); flash.t = setTimeout(() => { f.className = 'cflash'; }, bad ? 1800 : 750);
   }
   async function onPhoto(file) {
-    const c = S.conns[S.sel]; if (!c || !file || !M.isEditable(c)) return;
-    const firstPhoto = !isDone(c), label = c.pin.label; S.busy = true; paintDock();
+    const st = S.stops[S.sel]; if (!st || !file || !editable(st)) return;
+    const firstPhoto = !isDone(st), label = st.label; S.busy = true; paintDock();
     try {
-      const r = await IMG.process(file), id = M.uid('ph'), slot = nextSlot(c);
+      const r = await IMG.process(file), id = M.uid('ph'), slot = nextSlot(st);
       await X.DB().put('blobs', { id, blob: r.blob });
-      c.photos.push({ id, slot, rev: c.rev, w: r.w, h: r.h, takenAt: r.takenAt, gps: r.gps, uploadedAt: M.now(), pins: [], bytes: r.blob.size, origBytes: r.origBytes });
-      X.addHist(c, `Added photo: ${M.slotLabel(slot)} (Rev ${c.rev})`);
-      await X.DB().put('connections', c);
-      S.busy = false; flash(label + ' saved'); paintPinStates(); paintProgress(); paintDock();
+      const rec = { id, slot, rev: 0, w: r.w, h: r.h, takenAt: r.takenAt, gps: r.gps, uploadedAt: M.now(), pins: [], bytes: r.blob.size, origBytes: r.origBytes };
+      const msg = `Added photo: ${M.slotLabel(slot)} — photo stop ${st.label} covers ${st.cover}`;
+      await ST.applyPhoto(members(st), rec, (c, t) => X.addHist(c, t), X.DB(), msg);
+      S.stops = ST.list(S.mark, S.conns);
+      S.busy = false; flash(st.n > 1 ? label + ' · ' + st.n + ' holes saved' : label + ' saved'); paintPinStates(); paintProgress(); paintDock();
       if (firstPhoto) { const n = nextTodo(S.sel); if (n >= 0 && n !== S.sel) setTimeout(() => select(n, true, true), 650); }
     } catch (err) { S.busy = false; paintDock(); flash('Not saved. Try again', true); X.toast((err && err.message) || 'Could not save the photo', true); }
   }
@@ -162,10 +173,12 @@ window.CREW = (() => {
   function openSheet(html) { const s = q('#csheet'); s.innerHTML = html; s.classList.remove('hidden'); root.classList.add('sheetup'); }
   function closeSheet() { q('#csheet').classList.add('hidden'); root.classList.remove('sheetup'); }
   function pointsSheet() {
-    const n = S.conns.length, d = S.conns.filter(isDone).length, ready = S.conns.filter(c => M.isEditable(c) && M.photosOfRev(c, c.rev).length).length;
-    openSheet(`<div class="shd"><b>${esc(S.mark.id)} · ${d} of ${n} done</b><button type="button" class="sx" data-c="close" aria-label="Close">×</button></div>
-      <div class="pgrid">${S.conns.map((c, i) => `<button type="button" class="pchip ${stateOf(c)}${i === S.sel ? ' cur' : ''}" data-c="go" data-i="${i}">${esc(c.pin.label)}</button>`).join('')}</div>
-      ${ready ? `<button type="button" class="bigsend" data-c="send">Send ${ready} finished point${ready > 1 ? 's' : ''} to the engineer</button>` : '<p class="hint">Take a picture at each point. When you are finished, send them to the engineer from here.</p>'}`);
+    const n = S.stops.length, d = S.stops.filter(isDone).length;
+    const readyStops = S.stops.filter(st => editable(st) && photosOf(st).length);
+    const readyHoles = readyStops.reduce((a, st) => a + members(st).filter(c => M.isEditable(c) && M.photosOfRev(c, c.rev).length).length, 0);
+    openSheet(`<div class="shd"><b>${esc(S.mark.id)} · ${d} of ${n} stops</b><button type="button" class="sx" data-c="close" aria-label="Close">×</button></div>
+      <div class="pgrid">${S.stops.map((st, i) => `<button type="button" class="pchip ${stateOf(st)}${i === S.sel ? ' cur' : ''}" data-c="go" data-i="${i}">${esc(st.label)}</button>`).join('')}</div>
+      ${readyStops.length ? `<button type="button" class="bigsend" data-c="send">Send ${readyStops.length} finished stop${readyStops.length > 1 ? 's' : ''} to the engineer</button>` : '<p class="hint">Take a picture at each stop. One photo covers every hole in that stop. When you are finished, send them to the engineer from here.</p>'}`);
   }
   function menuSheet() {
     const me = X.me(), demo = X.mode() === 'demo';
@@ -174,26 +187,29 @@ window.CREW = (() => {
       ${demo ? '<button type="button" class="bigsend alt" data-c="login">Log in</button><button type="button" class="bigsend alt" data-c="eng">See the engineer view (demo)</button>' : '<button type="button" class="bigsend alt" data-c="out">Sign out</button>'}`);
   }
   async function sendAll() {
-    const list = S.conns.filter(c => M.isEditable(c) && M.photosOfRev(c, c.rev).length); if (!list.length) return;
-    if (!confirm(`Send ${list.length} point${list.length > 1 ? 's' : ''} to the engineer? You will not be able to change them while the engineer reviews.`)) return;
+    const list = S.stops.filter(st => editable(st) && photosOf(st).length);
+    const conns = list.flatMap(st => members(st).filter(c => M.isEditable(c) && M.photosOfRev(c, c.rev).length));
+    if (!conns.length) return;
+    if (!confirm(`Send ${list.length} photo stop${list.length > 1 ? 's' : ''} to the engineer? You will not be able to change them while the engineer reviews.`)) return;
     let ok = 0, bad = 0; const sh = q('#csheet'); sh.querySelector('.bigsend').textContent = 'Sending…';
-    for (const c of list) {
+    for (const c of conns) {
       try {
         if (!c.fields.installer) c.fields.installer = X.who();
         c.status = 'submitted'; c.revisions.push({ rev: c.rev, submittedAt: M.now(), decision: null }); X.addHist(c, `Submitted Rev ${c.rev} for review`);
         await X.DB().put('connections', c); ok++;
       } catch (e) { bad++; }
     }
-    paintAll(); closeSheet(); flash(bad ? `${ok} sent, ${bad} failed` : `${ok} sent to the engineer`, !!bad);
+    S.stops = ST.list(S.mark, S.conns);
+    paintAll(); closeSheet(); flash(bad ? `${ok} sent, ${bad} failed` : `${list.length} stop${list.length > 1 ? 's' : ''} sent to the engineer`, !!bad);
   }
   async function viewPhoto(pid) {
-    const c = S.conns[S.sel], v = q('#cview'), can = M.isEditable(c);
+    const st = S.stops[S.sel], v = q('#cview'), can = editable(st);
     v.innerHTML = `<button type="button" class="vx" data-c="vclose" aria-label="Close">×</button><img alt="" src="${await X.urlOf(pid)}">${can ? `<button type="button" class="vdel" data-c="vdel" data-pid="${pid}">Delete this photo</button>` : ''}`;
     v.classList.remove('hidden');
   }
   async function delPhoto(pid) {
-    const c = S.conns[S.sel]; if (!c || !confirm('Delete this photo?')) return;
-    try { c.photos = c.photos.filter(p => p.id !== pid); await X.DB().del('blobs', pid); X.addHist(c, 'Removed a photo'); await X.DB().put('connections', c); }
+    const st = S.stops[S.sel]; if (!st || !editable(st) || !confirm('Delete this photo?')) return;
+    try { await ST.removePhoto(members(st), pid, (c, t) => X.addHist(c, t), X.DB(), true); S.stops = ST.list(S.mark, S.conns); }
     catch (e) { X.toast((e && e.message) || 'Could not delete', true); }
     q('#cview').classList.add('hidden'); paintAll();
   }
@@ -258,10 +274,10 @@ window.CREW = (() => {
     if (!host.querySelector('.crew')) { host.innerHTML = SKELETON; root = host.querySelector('.crew'); bind(); fresh = true; } else root = host.querySelector('.crew');
     q('#cdemo').classList.toggle('hidden', X.mode() !== 'demo');
     if (fresh || !S.marks.length) { await loadMarks(); }
-    if (!S.marks.length) { q('#cinfo').innerHTML = '<b>Nothing to photograph yet. Ask Daniel or the engineer to set up a mark.</b>'; q('#ctake').classList.add('off'); return; }
+    if (!S.marks.length) { q('#cinfo').innerHTML = '<b>Nothing to photograph yet. Ask Daniel or the engineer to set up photo stops on a mark.</b>'; q('#ctake').classList.add('off'); return; }
     const want = pickInitial();
     if (fresh || want !== S.mi) await loadMark(want);
   }
-  const reset = () => { S.marks = []; S.mi = -1; S.conns = []; seq++; };
+  const reset = () => { S.marks = []; S.mi = -1; S.conns = []; S.stops = []; seq++; };
   return { show, reset };
 })();

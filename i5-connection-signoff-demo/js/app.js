@@ -10,7 +10,7 @@
   let MODE = 'cloud', ME = null, AUTH = { state: 'out' }, NOTICE = '';
   let ROLE = localStorage.getItem('role') === 'engineer' ? 'engineer' : localStorage.getItem('role') === 'admin' || localStorage.getItem('role') === 'staff' ? 'admin' : 'crew';
   let FILTER = null, VIEW = null, lastHash = null, DDDATA = null, SELPIN = null;
-  let MAPZ = 1, LAYER = null, PEDIT = { on: false, add: false, sel: null, kind: 'hang' };
+  let MAPZ = 1, LAYER = null, PEDIT = { on: false, add: false, sel: null, kind: 'hang' }, SEDIT = { on: false, sel: null, merge: false };
   const URLS = new Map();
   const kv = { get: k => DB.get('kv', k), set: (k, v) => DB.put('kv', v, k) };
   const stChip = k => `<span class="chip ${CFG.status[k].cls}">${esc(CFG.status[k].label)}</span>`;
@@ -56,34 +56,64 @@
   // ---------- mark level: snapshot + pins ----------
   const pinBtn = (c, act) => { const pn = c.pin, st = M.pinStatus(c); if (LAYER.k !== 'all' && LAYER.k !== pn.kind) return '';
     return `<button class="mpin k-${pn.kind} st-${st} ${pn.locConfirm ? 'loc' : ''} ${PEDIT.sel === c.id ? 'sel' : ''}" style="left:${pn.x * 100}%;top:${pn.y * 100}%" data-act="${act}" data-cid="${c.id}" aria-label="Pin ${esc(pn.label)}, ${esc(MK.STATUS_LABEL[st])}${pn.locConfirm ? ', location to confirm' : ''}">${esc(pn.label)}</button>`; };
+
+  async function saveMarkStops(p, m, conns) {
+    ST.syncPins(m, conns); ST.ensure(m, conns);
+    const marks = (p.marks || []).map(x => x.id === m.id ? m : x);
+    p.marks = marks;
+    await DB.put('projects', p);
+  }
+  const stopBtn = (st, act, extra) => {
+    const members = st.members || [], ss = ST.statusOf(members), k = (st.holes || []).some(h => h.kind === 'hang') ? 'hang' : 'seam';
+    return `<button class="mpin stop k-${k} st-${ss === 'todo' ? 'none' : ss === 'done' ? 'prog' : ss} ${SEDIT.sel === st.id ? 'sel' : ''} ${st.n > 1 ? 'multi' : ''}" style="left:${st.x * 100}%;top:${st.y * 100}%" data-act="${act}" data-sid="${st.id}" data-cid="${members[0] ? members[0].id : ''}" aria-label="Stop ${esc(st.label)}, covers ${esc(st.cover)}">${esc(st.label)}</button>`;
+  };
+  const holeDot = (c) => `<i class="hdot k-${c.pin.kind} st-${M.pinStatus(c)}" style="left:${c.pin.x * 100}%;top:${c.pin.y * 100}%" title="${esc(c.pin.label)}"></i>`;
+
   async function viewMark(pid, mid) {
     const p = await DB.get('projects', pid), m = p && (p.marks || []).find(x => x.id === mid);
     if (!m) return '<p>Mark not found. <a href="#/">Back</a></p>';
     const conns = (await DB.byProject(pid)).filter(c => c.pin && c.pin.mark === mid).sort((a, b) => a.pin.order - b.pin.order);
+    ST.syncPins(m, conns);
+    const mutated = ST.ensure(m, conns);
+    if (mutated) { try { await DB.put('projects', p); } catch (e) { /* stops still work in this session */ } }
+    const stops = ST.list(m, conns);
     const kinds = [...new Set(conns.map(c => c.pin.kind))];
-    if (!LAYER || LAYER.mark !== mid) { LAYER = { mark: mid, k: kinds.includes('hang') ? 'hang' : 'all' }; MAPZ = 1; PEDIT = { on: false, add: false, sel: null, kind: 'hang' }; }
-    const canEdit = ROLE !== 'crew'; if (!canEdit) PEDIT = { on: false, add: false, sel: null, kind: PEDIT.kind };
+    if (!LAYER || LAYER.mark !== mid) { LAYER = { mark: mid, k: 'stops' }; MAPZ = 1; PEDIT = { on: false, add: false, sel: null, kind: 'hang' }; SEDIT = { on: false, sel: null, merge: false }; }
+    const canEdit = ROLE !== 'crew'; if (!canEdit) { PEDIT = { on: false, add: false, sel: null, kind: PEDIT.kind }; SEDIT = { on: false, sel: null, merge: false }; }
+    if (PEDIT.on) SEDIT = { on: false, sel: null, merge: false };
     const s = M.stats(conns), lc = conns.filter(c => c.pin.locConfirm);
-    const chips = [['all', 'All', conns.length], ...kinds.map(k => [k, (MK.KIND[k] || MK.KIND.other).label, conns.filter(c => c.pin.kind === k).length])].map(([k, l, n]) => `<button class="fchip ${LAYER.k === k ? 'on' : ''}" data-act="layer" data-k="${k}">${l} <b>${n}</b></button>`).join('');
+    const showStops = (LAYER.k === 'stops' || SEDIT.on) && !PEDIT.on;
+    const chips = [['stops', 'Stops', stops.length], ['holes', 'Holes', conns.length], ...kinds.map(k => [k, (MK.KIND[k] || MK.KIND.other).label, conns.filter(c => c.pin.kind === k).length])].map(([k, l, n]) => `<button class="fchip ${LAYER.k === k ? 'on' : ''}" data-act="layer" data-k="${k}">${l} <b>${n}</b></button>`).join('');
     const zoom = [1, 2, 4, 6].map(z => `<button class="fchip ${MAPZ === z ? 'on' : ''}" data-act="zoom" data-z="${z}">${z === 1 ? 'Fit' : z + 'x'}</button>`).join('');
     const sel = PEDIT.sel && conns.find(c => c.id === PEDIT.sel);
+    const selStop = SEDIT.sel && stops.find(st => st.id === SEDIT.sel);
     const legend = ['none', 'prog', 'sub', 'ok', 'rev', 'rej'].map(k => `<span class="lg"><i class="mpin st-${k} lgdot"></i>${MK.STATUS_LABEL[k]}</span>`).join('') + '<span class="lg"><i class="mpin st-none loc lgdot"></i>Location to confirm</span>';
-    const list = conns.map(c => `<a class="card conn pinrowc" href="#/c/${c.id}"><div class="row between"><span><i class="mpin lgdot k-${c.pin.kind} st-${M.pinStatus(c)} ${c.pin.locConfirm ? 'loc' : ''}">${esc(c.pin.label)}</i> <b>${esc(c.fields.connId)}</b></span>${stChip(c.status)}</div>
+    const list = showStops
+      ? stops.map(st => `<div class="card conn pinrowc"><div class="row between"><span><i class="mpin lgdot k-${(st.holes.some(h => h.kind === 'hang') ? 'hang' : 'seam')} st-${ST.statusOf(st.members) === 'todo' ? 'none' : ST.statusOf(st.members) === 'done' ? 'prog' : ST.statusOf(st.members)}">${esc(st.label)}</i> <b>${esc(st.label)}</b> photo stop</span><span class="muted small">${st.n} hole${st.n > 1 ? 's' : ''}</span></div>
+          <div class="muted small">Covers ${st.holes.map(h => { const mc = st.members.find(c => ST.holeId(c) === h.id); return `<a href="#/c/${mc ? mc.id : ''}">${esc(h.label)}</a>`; }).join(', ')}</div></div>`).join('')
+      : conns.map(c => `<a class="card conn pinrowc" href="#/c/${c.id}"><div class="row between"><span><i class="mpin lgdot k-${c.pin.kind} st-${M.pinStatus(c)} ${c.pin.locConfirm ? 'loc' : ''}">${esc(c.pin.label)}</i> <b>${esc(c.fields.connId)}</b></span>${stChip(c.status)}</div>
       <div class="muted small">${esc((c.spec && c.spec.type) || c.fields.type)}${c.pin.locConfirm ? ' &middot; <span class="flag">location to confirm</span>' : ''}${c.spec && c.spec.confirm && c.spec.confirm.length ? ' &middot; ' + c.spec.confirm.length + ' item(s) [confirm]' : ''}</div></a>`).join('');
     const editPanel = PEDIT.on ? `<div class="banner warn small"><b>Edit pins.</b> ${PEDIT.add ? 'Tap the snapshot where the new pin goes.' : sel ? `Tap the snapshot to move <b>${esc(sel.pin.label)}</b>, or tap another pin.` : 'Tap a pin to select it, then tap the snapshot to move it. Or add a new pin.'}
         <div class="row gap" style="margin-top:8px"><select data-pk>${Object.entries(MK.KIND).map(([k, v]) => `<option value="${k}" ${PEDIT.kind === k ? 'selected' : ''}>${v.label.replace(/s$/, '')}</option>`).join('')}</select><button class="btn ${PEDIT.add ? 'primary' : ''}" data-act="pinAdd">${PEDIT.add ? 'Cancel add' : '+ Add pin'}</button>
         ${sel ? `<button class="btn" data-act="pinLoc">${sel.pin.locConfirm ? 'Clear "location to confirm"' : 'Flag "location to confirm"'}</button>${sel.pin.added && !sel.photos.length && sel.status === 'draft' ? '<button class="btn quiet" data-act="pinRm">Remove pin</button>' : ''}` : ''}</div></div>` : '';
+    const splitBtns = selStop && selStop.n > 1 ? selStop.holes.map(h => `<button class="btn" data-act="stopSplit" data-sid="${selStop.id}" data-hid="${h.id}">Split off ${esc(h.label)}</button>`).join('') : '';
+    const stopPanel = SEDIT.on ? `<div class="banner warn small"><b>Edit photo stops.</b> ${SEDIT.merge ? 'Tap the stop to merge with <b>' + esc(selStop ? selStop.label : '') + '</b>.' : selStop ? `Selected <b>${esc(selStop.label)}</b> covers ${esc(selStop.cover)}.` : 'Tap a stop to select it. Split a hole out, or merge two stops that should share one photo.'}
+        <div class="row gap wrap" style="margin-top:8px">${selStop && selStop.n > 1 ? splitBtns : ''}${selStop && stops.length > 1 ? `<button class="btn ${SEDIT.merge ? 'primary' : ''}" data-act="stopMerge">${SEDIT.merge ? 'Cancel merge' : 'Merge with another stop'}</button>` : ''}<button class="btn quiet" data-act="stopReset">Reset to automatic 1-ft groups</button></div></div>` : '';
+    const mapPins = showStops
+      ? (conns.map(holeDot).join('') + stops.map(st => stopBtn(st, SEDIT.on ? 'selStop' : 'openStop')).join(''))
+      : conns.filter(c => LAYER.k === 'holes' || LAYER.k === 'all' || LAYER.k === c.pin.kind || PEDIT.on).map(c => pinBtn(c, PEDIT.on ? 'selPin' : 'openPin')).join('');
     return `<a class="back" href="#/p/${pid}">&larr; ${esc(p.name)}</a>
-      <div class="row between mhd"><h1>${esc(m.id)} <span class="muted h1s">${esc(m.name)}</span></h1>${canEdit ? `<button class="btn ${PEDIT.on ? 'primary' : ''}" data-act="pinEdit">${PEDIT.on ? 'Done' : 'Edit pins'}</button>` : ''}</div>
-      <div class="muted small">${s.approved} of ${s.total} approved &middot; ${s.submitted} submitted &middot; ${s.needsRev} need revision${lc.length ? ` &middot; <span class="flag">${lc.length} location to confirm</span>` : ''}</div>
+      <div class="row between mhd"><h1>${esc(m.id)} <span class="muted h1s">${esc(m.name)}</span></h1>${canEdit ? `<div class="row gap"><button class="btn ${SEDIT.on ? 'primary' : ''}" data-act="stopEdit">${SEDIT.on ? 'Done' : 'Edit stops'}</button><button class="btn ${PEDIT.on ? 'primary' : ''}" data-act="pinEdit">${PEDIT.on ? 'Done' : 'Edit pins'}</button></div>` : ''}</div>
+      <div class="muted small">${stops.length} photo stop${stops.length === 1 ? '' : 's'} · ${s.total} hole${s.total === 1 ? '' : 's'} · ${s.approved} approved · ${s.submitted} submitted · ${s.needsRev} need revision${lc.length ? ` &middot; <span class="flag">${lc.length} location to confirm</span>` : ''}</div>
       <div class="fchips sm">${chips}</div>
       <div class="fchips sm">${zoom}</div>
-      ${editPanel}
-      <div class="mapscroll ${PEDIT.on ? 'editing' : ''}" id="mapscroll"><div class="mapin ${MAPZ >= 4 ? 'zl' : ''}" id="mapin" style="--z:${MAPZ}"><img id="mapimg" data-pid="${m.snapId}" alt="Snapshot of ${esc(m.id)} with inspection pins">${conns.map(c => pinBtn(c, PEDIT.on ? 'selPin' : 'openPin')).join('')}</div></div>
+      ${editPanel}${stopPanel}
+      ${m.banner ? `<div class="banner info small">${esc(m.banner)}</div>` : ''}
+      <div class="mapscroll ${PEDIT.on || SEDIT.on ? 'editing' : ''}" id="mapscroll"><div class="mapin ${MAPZ >= 4 ? 'zl' : ''}" id="mapin" style="--z:${MAPZ}"><img id="mapimg" data-pid="${m.snapId}" alt="Snapshot of ${esc(m.id)} with inspection pins">${mapPins}</div></div>
       <div class="legend">${legend}</div>
-      <p class="muted small">Tap a pin to open its record and add photos. ${canEdit ? '' : 'Placing or moving pins is for the engineer and admin.'}</p>
+      <p class="muted small">${showStops ? 'Each pin is a photo stop. One picture covers every hole in that stop. Tap a stop to open a hole record and see the full list.' : 'Tap a pin to open its record and add photos. '}${canEdit ? '' : 'Placing, moving, splitting or merging is for the engineer and admin.'}</p>
       <details class="card"><summary><b>Source and open items [confirm]</b></summary><p class="small"><b>Source.</b> ${esc(m.source)}</p><p class="small">${esc(m.banner)}</p><ul class="small">${(m.confirm || []).map(t => `<li>${esc(t)}</li>`).join('')}</ul>${lc.length ? `<p class="small"><b>Location to confirm:</b> ${lc.map(c => esc(c.pin.label)).join(', ')}</p>` : ''}</details>
-      <h3>Inspection points (${conns.length})</h3>${list}`;
+      <h3>${showStops ? 'Photo stops (' + stops.length + ')' : 'Inspection points (' + conns.length + ')'}</h3>${list}`;
   }
 
   async function viewProjectForm(id) {
@@ -224,7 +254,12 @@
     const m = (p.marks || []).find(x => x.id === c.pin.mark), sp = c.spec || {};
     const sibs = (await DB.byProject(p.id)).filter(x => x.pin && x.pin.mark === c.pin.mark).sort((a, b) => a.pin.order - b.pin.order), i = sibs.findIndex(x => x.id === c.id);
     const row = (k, v) => v ? `<div class="kv"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>` : '';
+    if (m) { ST.syncPins(m, sibs); ST.ensure(m, sibs); }
+    const stop = m && ST.stopOf(m, c.pin.id);
+    const stopHoles = stop ? stop.holeIds : [];
+    const stopLinks = stopHoles.length > 1 ? `<div class="banner info small"><b>Photo stop ${esc(stop.label)}.</b> One photo marks every hole in this stop done. Covers ${sibs.filter(x => stopHoles.includes(ST.holeId(x))).map(x => x.id === c.id ? `<b>${esc(x.pin.label)}</b>` : `<a href="#/c/${x.id}">${esc(x.pin.label)}</a>`).join(', ')}.</div>` : '';
     return `<section class="card spec"><div class="row between"><h3>Pin ${esc(c.pin.label)} on ${esc(c.pin.mark)}</h3>${c.pin.locConfirm ? '<span class="chip s-rev">Location to confirm</span>' : ''}</div>
+      ${stopLinks}
       <a class="minimap" href="#/m/${p.id}/${esc(c.pin.mark)}" aria-label="Show on the snapshot"><img data-pid="${m ? m.snapId : ''}" alt="Where this pin is on ${esc(c.pin.mark)}"><span class="mpin cur k-${c.pin.kind} st-${M.pinStatus(c)}" style="left:${c.pin.x * 100}%;top:${c.pin.y * 100}%">${esc(c.pin.label)}</span></a>
       <div class="row between gap"><button class="btn" data-act="gotoPin" data-cid="${sibs[i - 1] ? sibs[i - 1].id : ''}" ${i > 0 ? '' : 'disabled'}>&larr; Pin ${i > 0 ? esc(sibs[i - 1].pin.label) : ''}</button><a class="btn" href="#/m/${p.id}/${esc(c.pin.mark)}">Map</a><button class="btn" data-act="gotoPin" data-cid="${sibs[i + 1] ? sibs[i + 1].id : ''}" ${i < sibs.length - 1 ? '' : 'disabled'}>Pin ${i < sibs.length - 1 ? esc(sibs[i + 1].pin.label) : ''} &rarr;</button></div>
       <h4>From the engineer's drawing (read-only)</h4>
@@ -353,7 +388,7 @@
       toast('Loading D19 / D20...'); for (const p of (await DB.byProject(DDDATA.project.id)).flatMap(c => c.photos)) await DB.del('blobs', p.id);
       const id = await MK.loadLocal(DDDATA); FILTER = null; location.hash = '#/p/' + id; toast('D19 / D20 loaded (stays in this browser)');
     },
-    layer(el) { LAYER.k = el.dataset.k; render(); },
+    layer(el) { LAYER.k = el.dataset.k; if (LAYER.k !== 'stops') SEDIT = { on: false, sel: null, merge: false }; render(); },
     zoom(el) {
       const z = +el.dataset.z, sc = $('#mapscroll'), mi = $('#mapin'); if (!sc || !mi) return;
       const cx = (sc.scrollLeft + sc.clientWidth / 2) / mi.offsetWidth, cy = (sc.scrollTop + sc.clientHeight / 2) / mi.offsetHeight;
@@ -365,16 +400,66 @@
     closePin() { SELPIN = null; render(); },
     demoAsEng() { ROLE = 'engineer'; localStorage.setItem('role', ROLE); SELPIN = null; FILTER = null; render(); },
     gotoPin(el) { if (el.dataset.cid) location.hash = '#/c/' + el.dataset.cid; },
-    pinEdit() { if (ROLE === 'crew') return; PEDIT.on = !PEDIT.on; PEDIT.add = false; PEDIT.sel = null; render(); },
+    pinEdit() { if (ROLE === 'crew') return; PEDIT.on = !PEDIT.on; PEDIT.add = false; PEDIT.sel = null; if (PEDIT.on) SEDIT = { on: false, sel: null, merge: false }; render(); },
     pinAdd() { PEDIT.add = !PEDIT.add; PEDIT.sel = null; render(); },
     selPin(el) { PEDIT.sel = el.dataset.cid; PEDIT.add = false; render(); },
+    stopEdit() { if (ROLE === 'crew') return; SEDIT.on = !SEDIT.on; SEDIT.merge = false; if (!SEDIT.on) SEDIT.sel = null; if (SEDIT.on) { PEDIT = { on: false, add: false, sel: null, kind: PEDIT.kind }; LAYER.k = 'stops'; } render(); },
+    selStop(el) {
+      const id = el.dataset.sid;
+      if (SEDIT.merge && SEDIT.sel && SEDIT.sel !== id) { ACT.stopMergeDo(SEDIT.sel, id); return; }
+      SEDIT.sel = id; SEDIT.merge = false; render();
+    },
+    openStop(el) { if (el.dataset.cid) location.hash = '#/c/' + el.dataset.cid; },
+    stopMerge() { if (!SEDIT.sel) return; SEDIT.merge = !SEDIT.merge; render(); },
+    async stopMergeDo(a, b) {
+      const hash = location.hash.match(/#\/m\/([^/]+)\/([^/]+)/); if (!hash) return;
+      const p = await DB.get('projects', hash[1]), m = p.marks.find(x => x.id === decodeURIComponent(hash[2]));
+      const conns = (await DB.byProject(p.id)).filter(c => c.pin && c.pin.mark === m.id);
+      ST.syncPins(m, conns);
+      const merged = ST.merge(m, a, b);
+      if (!merged) { toast('Could not merge those stops', true); return; }
+      // Share existing photos across the merged stop so every hole stays in sync.
+      const members = conns.filter(c => merged.holeIds.includes(ST.holeId(c)));
+      const pics = [];
+      members.forEach(c => (c.photos || []).forEach(ph => { if (!pics.some(x => x.id === ph.id && x.rev === ph.rev)) pics.push(ph); }));
+      for (const rec of pics) await ST.applyPhoto(members.filter(c => M.isEditable(c) || true), rec, null, DB, null);
+      await DB.put('projects', p);
+      SEDIT.sel = merged.id; SEDIT.merge = false;
+      toast('Merged into ' + merged.label + ' (' + merged.holeIds.length + ' holes)');
+      render();
+    },
+    async stopSplit(el) {
+      const hash = location.hash.match(/#\/m\/([^/]+)\/([^/]+)/); if (!hash) return;
+      const p = await DB.get('projects', hash[1]), m = p.marks.find(x => x.id === decodeURIComponent(hash[2]));
+      const conns = (await DB.byProject(p.id)).filter(c => c.pin && c.pin.mark === m.id);
+      ST.syncPins(m, conns);
+      const neu = ST.split(m, el.dataset.sid, [el.dataset.hid]);
+      if (!neu) { toast('Could not split that hole off', true); return; }
+      await DB.put('projects', p);
+      SEDIT.sel = neu.id; SEDIT.merge = false;
+      toast('Split ' + el.dataset.hid.split('-').pop() + ' into its own stop');
+      render();
+    },
+    async stopReset() {
+      if (!confirm('Reset photo stops to the automatic 1-foot groups? Manual splits and merges on this mark will be lost.')) return;
+      const hash = location.hash.match(/#\/m\/([^/]+)\/([^/]+)/); if (!hash) return;
+      const p = await DB.get('projects', hash[1]), m = p.marks.find(x => x.id === decodeURIComponent(hash[2]));
+      const conns = (await DB.byProject(p.id)).filter(c => c.pin && c.pin.mark === m.id);
+      ST.syncPins(m, conns);
+      m.stopsManual = false; m.stops = [];
+      ST.ensure(m, conns);
+      await DB.put('projects', p);
+      SEDIT.sel = null; SEDIT.merge = false;
+      toast('Restored automatic photo stops (' + (m.stops || []).length + ')');
+      render();
+    },
     async pinLoc() {
       const c = await DB.get('connections', PEDIT.sel); if (!c) return; c.pin.locConfirm = !c.pin.locConfirm; if (!c.pin.locConfirm) c.pin.locNote = '';
       addHist(c, c.pin.locConfirm ? 'Pin flagged: location to confirm' : 'Pin location confirmed'); await DB.put('connections', c); render();
     },
     async pinRm() {
       const c = await DB.get('connections', PEDIT.sel); if (!c || !c.pin.added) return; if (!confirm('Remove this pin and its empty record?')) return;
-      await DB.del('connections', c.id); PEDIT.sel = null; render();
+      const p = await DB.get('projects', c.projectId), m = p && (p.marks || []).find(x => x.id === c.pin.mark); if (m) { ST.removeHole(m, ST.holeId(c)); try { await DB.put('projects', p); } catch (e) {} } await DB.del('connections', c.id); PEDIT.sel = null; render();
     },
     async delConn() { if (!confirm('Delete this draft and its photos?')) return; const c = await curConn(); for (const p of c.photos) await DB.del('blobs', p.id); await DB.del('connections', c.id); location.hash = c.pin ? '#/m/' + c.projectId + '/' + c.pin.mark : '#/p/' + c.projectId; },
     async submitConn() {
@@ -462,9 +547,9 @@
         locNote: `Placed by ${ROLE === 'engineer' ? 'the engineer' : 'the admin'} on the snapshot; confirm against the drawing.`,
         spec: { type: '[confirm]', callout: 'Added on the snapshot. Not taken from the engineer\'s drawing [confirm].', hardware: '[confirm]', detail: '[confirm]', load: '[confirm]', confirm: ['Connection details for this added pin [confirm]'] } };
       const c = MK.makeConn(p, m, pin, conns.reduce((a, c2) => Math.max(a, c2.pin.order), 0) + 1, whoName()); c.history[0].role = ROLE;
-      await DB.put('connections', c); PEDIT.add = false; PEDIT.sel = c.id; toast('Pin ' + label + ' added (flagged: location to confirm)');
+      ST.syncPins(m, conns.concat([c])); ST.addHole(m, pin); m.stopsManual = true; try { await DB.put('projects', p); } catch (e) {} await DB.put('connections', c); PEDIT.add = false; PEDIT.sel = c.id; toast('Pin ' + label + ' added (flagged: location to confirm)');
     } else if (PEDIT.sel) {
-      const c = await DB.get('connections', PEDIT.sel); if (!c) return; c.pin.x = x; c.pin.y = y; addHist(c, `Pin ${c.pin.label} moved on the snapshot`); await DB.put('connections', c); toast('Pin ' + c.pin.label + ' moved');
+      const c = await DB.get('connections', PEDIT.sel); if (!c) return; c.pin.x = x; c.pin.y = y; addHist(c, `Pin ${c.pin.label} moved on the snapshot`); await DB.put('connections', c); try { const all = (await DB.byProject(p.id)).filter(x => x.pin && x.pin.mark === mid); ST.syncPins(m, all); ST.ensure(m, all); await DB.put('projects', p); } catch (e) {} toast('Pin ' + c.pin.label + ' moved');
     } else return;
     render();
   }
